@@ -114,8 +114,8 @@
     <h1><span>Plexonator.</span> Monitor your agents, and see what they eat. It is cool AF.</h1>
     <p class="tagline">Slap this on your multiplexer of choice and feel like a god.</p>
     <p class="lede">You are probably here because you are sloperating with 100 agents open in different panes. What a time to be alive. Plexonator shows you which ones need you, what each one is doing, and how many tokens and how much of your machine each one is eating. Supports Claude Code, Codex and Gemini, on tmux and cmux. Easy to attach to your startup scripts. Your coworkers walking past you will want it too.</p>
-    <div class="cmd"><span class="g">$</span><code id="install-cmd">git clone https://github.com/EmilSuuronen/plexonator &amp;&amp; ./plexonator/plexonator.py</code><button type="button" class="copy" data-copy="install-cmd">copy</button></div>
-    <p class="note">Linux and WSL. Needs <a href="https://docs.astral.sh/uv/">uv</a>, which fetches Python and the two dependencies on first run.</p>
+    <div class="cmd"><span class="g">$</span><code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/EmilSuuronen/plexonator/main/install.sh | sh</code><button type="button" class="copy" data-copy="install-cmd">copy</button></div>
+    <p class="note">Linux and WSL. Nothing else to install. Then run <span class="w">plexonator</span>.</p>
   </div>
 
   <figure id="demo">
@@ -147,21 +147,21 @@
 <span class="o">•</span> working golden images<span class="cur"></span></pre>
       </div>
     </div>
-    <figcaption>Run <span class="w">./plexonator.py --demo</span> to try it with made-up data first.</figcaption>
+    <figcaption>Run <span class="w">plexonator --demo</span> to try it with made-up data first.</figcaption>
   </figure>
 
   <section id="install">
     <h2>Install</h2>
-    <p class="sub">One file, no setup. Works on Linux and WSL.</p>
+    <p class="sub">One command, no setup. Works on Linux and WSL.</p>
     <ol class="steps">
-      <li><span>Get <a href="https://docs.astral.sh/uv/">uv</a>, if you do not have it.</span>
-        <div class="cmd"><span class="g">$</span><code id="c1">curl -LsSf https://astral.sh/uv/install.sh | sh</code><button type="button" class="copy" data-copy="c1">copy</button></div></li>
-      <li><span>Clone and run.</span>
-        <div class="cmd"><span class="g">$</span><code id="c2">git clone https://github.com/EmilSuuronen/plexonator &amp;&amp; ./plexonator/plexonator.py</code><button type="button" class="copy" data-copy="c2">copy</button></div></li>
-      <li><span>Optional: open it with every new tmux session. Add this to <span class="w">~/.tmux.conf</span>, with the path you cloned to.</span>
-        <div class="cmd"><code id="c3">set-hook -g session-created 'split-window -h -l 40% ~/plexonator/plexonator.py'</code><button type="button" class="copy" data-copy="c3">copy</button></div></li>
+      <li><span>Install it. This downloads a self-contained build; you do not need Python or anything else.</span>
+        <div class="cmd"><span class="g">$</span><code id="c1">curl -fsSL https://raw.githubusercontent.com/EmilSuuronen/plexonator/main/install.sh | sh</code><button type="button" class="copy" data-copy="c1">copy</button></div></li>
+      <li><span>Run it.</span>
+        <div class="cmd"><span class="g">$</span><code id="c2">plexonator</code><button type="button" class="copy" data-copy="c2">copy</button></div></li>
+      <li><span>Optional: open it with every new tmux session. Add this to <span class="w">~/.tmux.conf</span>.</span>
+        <div class="cmd"><code id="c3">set-hook -g session-created 'split-window -h -l 40% ~/.local/bin/plexonator'</code><button type="button" class="copy" data-copy="c3">copy</button></div></li>
       <li><span>Optional: exact "needs you" status for Claude Code. This adds a small hook to <span class="w">~/.claude/settings.json</span> and keeps a backup; <span class="w">--uninstall-hooks</span> removes it.</span>
-        <div class="cmd"><span class="g">$</span><code id="c4">./plexonator/plexonator.py --install-hooks</code><button type="button" class="copy" data-copy="c4">copy</button></div></li>
+        <div class="cmd"><span class="g">$</span><code id="c4">plexonator --install-hooks</code><button type="button" class="copy" data-copy="c4">copy</button></div></li>
     </ol>
     <p class="note">Keys: <span class="w">enter</span> agent details, <span class="w">g</span> go to pane, <span class="w">s</span> settings, <span class="w">q</span> quit.</p>
   </section>
@@ -176,7 +176,7 @@
       </div></div>
       <div class="pane"><header><b>1</b> jump</header><div class="text">
         <h3>Go straight to the pane</h3>
-        <p>Move to an agent and press <span class="w">g</span>. Your multiplexer focuses the pane that agent runs in. Works with tmux and cmux.</p>
+        <p>Move to an agent and press <span class="w">g</span>. Your multiplexer focuses the pane that agent runs in. Works in tmux; cmux does not follow outside focus requests yet.</p>
       </div></div>
       <div class="pane"><header><b>2</b> per agent</header><div class="text">
         <h3>Context and tokens per agent</h3>

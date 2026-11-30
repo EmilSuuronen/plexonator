@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["textual>=3.0", "psutil>=5.9"]
+# dependencies = ["textual>=3.0", "psutil>=5.9"]  # keep in step with pyproject.toml
 # ///
 """Regenerate the website screenshots from demo data: ./docs/make_shots.py"""
 import asyncio
@@ -10,8 +10,8 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
-from plexonator import Plexonator  # noqa: E402
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+from plexonator.ui import Plexonator  # noqa: E402
 
 OUT = Path(__file__).parent / "shots"
 FONT = "ui-monospace,'Cascadia Code','JetBrains Mono','Fira Code',Menlo,Consolas,'DejaVu Sans Mono',monospace"

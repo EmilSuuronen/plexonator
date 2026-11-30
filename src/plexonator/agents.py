@@ -1,0 +1,162 @@
+"""Find running agents, work out their state, and read details from their logs."""
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+import psutil
+
+from . import config
+from .config import HOME, load_json
+from .tokens import totals
+
+RUNTIMES = ("node", "bun", "deno", "python", "python3")
+
+
+def agent_name(name, cmdline, names):
+    """Which configured agent a process is, or None. Only looks past argv[0] for script runtimes."""
+    cands = [name] + [os.path.basename(c) for c in cmdline[:2 if name in RUNTIMES else 1]]
+    return next((n for n in names if n in cands), None)
+
+
+def session_log(name, cwd, sid, tokens):
+    """The agent's session log, or None when we cannot tell which one it is."""
+    if name == "claude":
+        root = HOME / ".claude" / "projects"
+        # shortcut: without a session id (non-cmux), two Claudes in one folder share the newest log
+        files = root.glob(f"*/{sid}.jsonl") if sid else (root / re.sub(r"[^A-Za-z0-9]", "-", cwd)).glob("*.jsonl")
+    elif name == "codex":  # shortcut: same folder ambiguity as above; Codex logs carry no process id
+        files = [Path(p) for p, st in list(tokens.get("codex", {}).items()) if st.get("cwd") == cwd]
+    else:
+        return None  # shortcut: other agents are listed without log data; add a parser per agent when wanted
+    best = None
+    for f in files:
+        try:
+            mtime = f.stat().st_mtime
+        except OSError:
+            continue
+        if not best or mtime > best[0]:
+            best = (mtime, f)
+    return best and best[1]
+
+
+def agent_state(cpu, act, hook, now):
+    """needs / working / done / idle. The hook's last event wins while nothing has been logged since."""
+    if hook and hook.get("state") in ("needs", "done") and (act is None or act <= hook["ts"] + 1):
+        # shortcut: a tool that runs long after you approve it still reads "needs" until it finishes,
+        # because Claude Code sends no event at approval
+        return hook["state"]
+    if cpu > 10 or (act is not None and now - act < 15):
+        return "working"
+    if hook and hook.get("state") == "working" and now - max(hook["ts"], act or 0) < 300:
+        return "working"  # thinking quietly; without a Stop event this ages out
+    return "done" if hook and hook.get("state") == "done" else "idle"
+
+
+def context_window(st):
+    # shortcut: Claude logs do not state the window; assume 200K, or 1M once a session exceeds that
+    return st.get("win") or (1_000_000 if st.get("ctx", 0) > 200_000 or "[1m]" in str(st.get("model")) else 200_000)
+
+
+ORDER = {"needs": 0, "working": 1, "done": 2, "idle": 3}
+
+
+def find_agents(names, procs, mux, tokens):
+    """procs: pid -> Process, kept between calls so cpu_percent has a baseline."""
+    found = {}
+    for p in psutil.process_iter(["pid", "ppid", "name", "cmdline"]):
+        hit = agent_name(p.info["name"] or "", p.info["cmdline"] or [], names)
+        if hit:
+            found[p.info["pid"]] = (hit, p)
+    rows, now = [], time.time()
+    for pid, (name, p) in found.items():
+        if p.info["ppid"] in found:
+            continue  # wrapper + child process: show one row
+        q = procs.setdefault(pid, p)
+        try:
+            with q.oneshot():
+                cpu, mem, cwd, started = q.cpu_percent(None), q.memory_info().rss, q.cwd(), q.create_time()
+            pane = next((mux[a.pid] for a in [q, *q.parents()] if a.pid in mux), {})  # q itself: `tmux new-window claude`
+        except psutil.Error:
+            continue
+        log = session_log(name, cwd, pane.get("sid"), tokens)
+        st = tokens.get(name, {}).get(str(log), {}) if log else {}
+        try:
+            act = log.stat().st_mtime if log else None
+        except OSError:
+            act = None
+        hook = load_json(config.STATE / f"{log.stem}.json", None) if log and name == "claude" else None
+        rows.append({"name": name, "pid": pid, "cpu": cpu, "mem": mem, "cwd": cwd, "started": started,
+                     "act": act, "state": agent_state(cpu, act, hook, now), "where": pane.get("where", ""),
+                     "title": pane.get("title") or st.get("title", ""), "target": pane.get("target"),
+                     "log": log, "hook": hook, "model": st.get("model"), "ctx": st.get("ctx"),
+                     "win": context_window(st),
+                     # shortcut: subagent logs are separate files and are not added to their parent session
+                     "tok": totals({"": st}) if st else None})
+    for pid in set(procs) - set(found):
+        del procs[pid]
+    rows.sort(key=lambda r: (ORDER[r["state"]], -(r["act"] or 0)))
+    return rows
+
+
+# ── agent detail ────────────────────────────────────────────────────────────
+def tool_line(name, args):
+    """One line for a tool call: its name and the most telling argument."""
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return f"{name} {args}"
+    if isinstance(args, dict):
+        args = next((args[k] for k in ("file_path", "command", "cmd", "pattern", "url", "query", "description", "prompt")
+                     if args.get(k)), "")
+    return f"{name} {args}".strip()
+
+
+def claude_detail(d, out):
+    if d.get("type") == "last-prompt":
+        out.setdefault("prompt", d.get("lastPrompt"))
+    elif d.get("type") == "assistant" and not d.get("isSidechain"):
+        out.setdefault("branch", d.get("gitBranch"))
+        for block in reversed(d["message"].get("content") or []):
+            if block.get("type") == "text" and block.get("text", "").strip():
+                out.setdefault("reply", block["text"])
+            elif block.get("type") == "tool_use":
+                out.setdefault("tool", tool_line(block.get("name"), block.get("input")))
+
+
+def codex_detail(d, out):
+    p = d.get("payload") or {}
+    kind = p.get("type")
+    if kind == "message":
+        text = " ".join(c.get("text", "") for c in p.get("content") or [] if isinstance(c, dict)).strip()
+        if p.get("role") == "assistant" and text:
+            out.setdefault("reply", text)
+        elif p.get("role") == "user" and text and not text.startswith("<"):  # skip injected context blocks
+            out.setdefault("prompt", text)
+    elif kind == "user_message":
+        out.setdefault("prompt", p.get("message"))
+    elif kind in ("function_call", "custom_tool_call"):
+        out.setdefault("tool", tool_line(p.get("name"), p.get("arguments", p.get("input"))))
+
+
+def read_detail(log, name, tail=400_000):
+    """Last prompt, reply and tool call from the end of a session log. Missing parts stay absent."""
+    out = {}
+    try:
+        with open(log, "rb") as f:
+            start = max(0, os.path.getsize(log) - tail)
+            f.seek(start)
+            lines = f.read().split(b"\n")[1 if start else 0:]
+    except OSError:
+        return out
+    parse = claude_detail if name == "claude" else codex_detail
+    for line in reversed(lines):
+        try:
+            parse(json.loads(line), out)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if all(out.get(k) for k in ("prompt", "reply", "tool")):
+            break
+    return out

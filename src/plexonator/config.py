@@ -1,0 +1,28 @@
+"""Paths, defaults and the JSON helpers every module shares. Standard library only."""
+import json
+import os
+from pathlib import Path
+
+HOME = Path.home()
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "plexonator" / "config.json"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", HOME / ".cache")) / "plexonator" / "tokens.json"
+STATE = CACHE.parent / "state"  # one small file per agent session, written by the hook
+CLAUDE_SETTINGS = HOME / ".claude" / "settings.json"
+
+
+def load_json(path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def save_json(path, data, indent=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=indent))
+    tmp.replace(path)  # atomic: a kill mid-write never leaves a broken file
+
+
+DEFAULTS = {"refresh": 2, "theme": "tokyo-night", "logo": True,
+            "agents": "claude,codex,gemini,aider,opencode,amp"}

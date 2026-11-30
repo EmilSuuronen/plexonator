@@ -9,21 +9,23 @@ Made for people who run a lot of Claude Code, Codex and friends side by side in 
 
 ## Install
 
-Linux and WSL. You need [uv](https://docs.astral.sh/uv/); it fetches Python and the two dependencies on first run.
+Linux and WSL. One command, nothing else to install:
 
 ```sh
-git clone https://github.com/EmilSuuronen/plexonator
-./plexonator/plexonator.py
+curl -fsSL https://raw.githubusercontent.com/EmilSuuronen/plexonator/main/install.sh | sh
 ```
 
-Want to look around first? `./plexonator.py --demo` runs it on made-up data.
+Then run `plexonator`. Want to look around first? `plexonator --demo` runs it on made-up data.
+
+The installer puts a self-contained build in `~/.local/share/plexonator` and a `plexonator` command in
+`~/.local/bin`. Run it again to update. It needs a 64-bit x86 or ARM system about as new as Ubuntu 22.04.
 
 ## What you get
 
 - **Agent table.** Every running agent with its project, task, state (working, needs you, done, idle),
   context-window use, session tokens, CPU, memory and pane.
 - **Agent details.** Press `enter` on an agent: last prompt, last tool call, last reply, model, branch.
-- **Jump to the pane.** Press `g` and tmux or cmux focuses the pane that agent runs in.
+- **Jump to the pane.** Press `g` and tmux focuses the pane that agent runs in.
 - **Token totals.** Today, 7 days and all time for Claude Code and Codex, plus Codex rate limits.
 - **System panel.** CPU, memory, swap, disk, network, and what your agents add up to.
 - **Themes and settings.** Press `s`; changes apply live and are saved.
@@ -41,7 +43,7 @@ Want to look around first? `./plexonator.py --demo` runs it on made-up data.
 By default, state is estimated from log activity. For Claude Code you can make it exact:
 
 ```sh
-./plexonator.py --install-hooks
+plexonator --install-hooks
 ```
 
 This adds a small hook to `~/.claude/settings.json` and keeps a backup next to it.
@@ -49,11 +51,13 @@ This adds a small hook to `~/.claude/settings.json` and keeps a backup next to i
 
 ## Open it with every tmux session
 
-Add to `~/.tmux.conf`, with the path you cloned to:
+Add to `~/.tmux.conf`:
 
 ```
-set-hook -g session-created 'split-window -h -l 40% ~/plexonator/plexonator.py'
+set-hook -g session-created 'split-window -h -l 40% ~/.local/bin/plexonator'
 ```
+
+In any other startup script, the command to run is the same: `~/.local/bin/plexonator`.
 
 ## How it works, and its limits
 
@@ -66,13 +70,22 @@ write (`~/.claude/projects`, `~/.codex/sessions`). Nothing is sent anywhere.
 - Claude logs do not state the context window size, so it is assumed to be 200K (1M once a session
   goes past 200K).
 - Two agents of the same kind in the same folder can be mixed up outside cmux.
-- Pane mapping and `g` work with tmux and cmux. In other terminals you still get the table.
+- Pane mapping works with tmux and cmux. In other terminals you still get the table.
+- `g` works in tmux only for now. cmux accepts the focus request, but its terminal client keeps its
+  own focus and does not follow it.
 
 ## Development
 
+To work on it, clone the repo and run it from source with [uv](https://docs.astral.sh/uv/), which
+fetches Python and the two dependencies:
+
 ```sh
+./plexonator.py               # run from source
 ./plexonator.py --selftest    # parsers, hooks, status rules and the UI
 ./docs/make_shots.py          # regenerate the website screenshots from demo data
 ```
 
-Everything is in `plexonator.py`. The website in `docs/` is a single static page.
+Pushing a tag like `v0.2.0` (matching `__version__`) builds and publishes the bundles the installer downloads.
+
+The code is in `src/plexonator/`; `plexonator.py` is only the launcher. The website in `docs/` is a
+single static page.

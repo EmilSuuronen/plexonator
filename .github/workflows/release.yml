@@ -1,0 +1,38 @@
+# Pushing a tag like v0.1.0 builds the self-contained bundles that install.sh downloads.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # the oldest runners on offer: the bundle needs a glibc at least as new as the build machine's
+          - {runner: ubuntu-22.04, arch: x86_64}
+          - {runner: ubuntu-22.04-arm, arch: aarch64}
+    runs-on: ${{ matrix.runner }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ASSET: plexonator-linux-${{ matrix.arch }}.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: |
+          pip install pyinstaller .
+          printf 'from plexonator.cli import main\n\nmain()\n' > entry.py
+          pyinstaller --noconfirm --onedir --name plexonator entry.py
+      - name: Test the bundle
+        run: |
+          ./dist/plexonator/plexonator --selftest
+          test "$(./dist/plexonator/plexonator --version)" = "plexonator ${GITHUB_REF_NAME#v}"
+      - name: Publish
+        run: |
+          tar -C dist -czf "$ASSET" plexonator
+          gh release create "$GITHUB_REF_NAME" --generate-notes 2>/dev/null || true  # the other job may have made it
+          gh release upload "$GITHUB_REF_NAME" "$ASSET" --clobber
