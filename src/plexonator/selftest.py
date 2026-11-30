@@ -13,6 +13,7 @@ from .agents import agent_name, agent_state, read_detail
 from .config import DEFAULTS, load_json
 from .fmt import STATES, ctx_pct, detail_text, dur, human
 from .hooks import HOOK_EVENTS, hook, install_hooks
+from .mux import kitty_panes, wezterm_panes, zellij_panes
 from .tokens import _day, codex_limits, feed_claude, feed_codex, totals
 from .ui import Detail, Plexonator
 
@@ -41,6 +42,14 @@ def selftest():
     assert agent_name("node", ["node", "/x/bin/codex"], names) == "codex"
     assert agent_name("vim", ["vim", "codex"], names) is None
     assert (human(999), human(1500), human(2_500_000), dur(59), dur(3700)) == ("999", "1.5K", "2.5M", "59s", "1h01m")
+    listing = [{"id": 0, "is_plugin": True}, {"id": 0, "tab_position": 1, "tab_id": 3, "title": "claude"}]
+    z = zellij_panes([(7, {"ZELLIJ_SESSION_NAME": "s", "ZELLIJ_PANE_ID": "0"}), (8, {"PATH": "x"})], lambda s: listing)
+    assert z == {7: {"where": "zellij s:2", "title": "claude", "sid": None, "target": ["zellij", "s", "0", 3]}}, z
+    w = wezterm_panes([{"tty_name": "/dev/pts/3", "tab_id": 4, "pane_id": 5, "title": "t"}, {"pane_id": 6}, "junk"])
+    assert w == {"/dev/pts/3": {"where": "wezterm 4.5", "title": "t", "sid": None, "target": ["wezterm", 5, 4]}}, w
+    k = kitty_panes([{"tabs": [{"id": 2, "windows": [{"id": 9, "pid": 11, "title": "t"}, {"id": 10}]}]}])
+    assert k == {11: {"where": "kitty 2.9", "title": "t", "sid": None, "target": ["kitty", 9]}}, k
+    assert wezterm_panes(None) == {} and kitty_panes(None) == {} and zellij_panes([], None) == {}
     selftest_agents()
     asyncio.run(selftest_settings())
     print("selftest ok")

@@ -1,8 +1,10 @@
-"""tmux and cmux: which pane a process lives in, and how to focus it."""
+"""tmux, cmux, zellij, WezTerm and kitty: which pane a process lives in, and how to focus it."""
 import json
 import os
 import shutil
 import subprocess
+
+import psutil
 
 from .config import HOME
 
@@ -15,9 +17,60 @@ def _run(*cmd):
         return ""
 
 
+def _json(*cmd):
+    try:
+        return json.loads(_run(*cmd) or "null")
+    except ValueError:
+        return None
+
+
+def zellij_panes(shells, list_panes):
+    """shells: [(pid, environment)] of a zellij server's children. Zellij lists no pids, so the
+    pane is read from the two variables zellij sets in every pane; nothing else is looked at."""
+    out, listings = {}, {}
+    for pid, env in shells:
+        session, pane = env.get("ZELLIJ_SESSION_NAME"), env.get("ZELLIJ_PANE_ID")
+        if not session or not str(pane).isdigit():
+            continue
+        if session not in listings:
+            listings[session] = {p.get("id"): p for p in list_panes(session) or [] if not p.get("is_plugin")}
+        row = listings[session].get(int(pane), {})
+        out[pid] = {"where": f"zellij {session}:{row.get('tab_position', 0) + 1}", "title": row.get("title", ""),
+                    "sid": None, "target": ["zellij", session, pane, row.get("tab_id")]}
+    return out
+
+
+def wezterm_panes(rows):
+    """Keyed by tty, not pid: `wezterm cli list` names each pane's terminal device."""
+    return {p["tty_name"]: {"where": f"wezterm {p.get('tab_id')}.{p.get('pane_id')}", "title": p.get("title", ""),
+                            "sid": None, "target": ["wezterm", p.get("pane_id"), p.get("tab_id")]}
+            for p in rows or [] if isinstance(p, dict) and p.get("tty_name")}
+
+
+def kitty_panes(os_windows):
+    return {w["pid"]: {"where": f"kitty {tab.get('id')}.{w.get('id')}", "title": w.get("title", ""),
+                       "sid": None, "target": ["kitty", w.get("id")]}
+            for o in os_windows or [] for tab in o.get("tabs", []) for w in tab.get("windows", []) if w.get("pid")}
+
+
 def mux_map(cmux_pids):
-    """shell pid -> {"where", "title", "sid", "target"} for tmux panes and cmux agent terminals."""
+    """pane's shell pid (WezTerm: its tty path) -> {"where", "title", "sid", "target"}."""
     out = {}
+    if shutil.which("zellij"):
+        for server in psutil.process_iter(["name", "cmdline"]):
+            if server.info["name"] == "zellij" and "--server" in (server.info["cmdline"] or []):
+                shells = []
+                for child in server.children():
+                    try:
+                        shells.append((child.pid, child.environ()))
+                    except psutil.Error:
+                        pass
+                out.update(zellij_panes(shells, lambda s: _json("zellij", "-s", s, "action", "list-panes", "--json", "--tab")))
+    if shutil.which("wezterm"):
+        out.update(wezterm_panes(_json("wezterm", "cli", "list", "--format", "json")))
+    # kitty only answers on a socket: it needs allow_remote_control and listen_on in kitty.conf
+    if os.environ.get("KITTY_LISTEN_ON") and shutil.which("kitty"):
+        out.update(kitty_panes(_json("kitty", "@", "--to", os.environ["KITTY_LISTEN_ON"], "ls")))
     if shutil.which("tmux"):
         fmt = "#{pane_pid}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_id}\t#{pane_title}"
         for row in _run("tmux", "list-panes", "-a", "-F", fmt).splitlines():
@@ -48,9 +101,10 @@ def mux_map(cmux_pids):
 
 def jump(target):
     """Focus the pane an agent runs in. True when the multiplexer accepted it."""
-    kind, ident = target or (None, None)
-    if not ident:
+    kind, *ids = target or [None]
+    if not ids or ids[0] in (None, ""):
         return False
+    ident = ids[0]
 
     def ok(*cmd):
         try:
@@ -61,6 +115,15 @@ def jump(target):
         done = ok("tmux", "select-window", "-t", ident) and ok("tmux", "select-pane", "-t", ident)
         ok("tmux", "switch-client", "-t", ident)  # only matters when the pane is in another session
         return done
+    if kind == "zellij":
+        if ids[2] is not None:  # focusing a pane does not bring its tab into view
+            ok("zellij", "-s", ident, "action", "go-to-tab-by-id", str(ids[2]))
+        return ok("zellij", "-s", ident, "action", "focus-pane-id", f"terminal_{ids[1]}")
+    if kind == "wezterm":
+        ok("wezterm", "cli", "activate-tab", "--tab-id", str(ids[1]))
+        return ok("wezterm", "cli", "activate-pane", "--pane-id", str(ident))
+    if kind == "kitty":
+        return ok("kitty", "@", "--to", os.environ.get("KITTY_LISTEN_ON", ""), "focus-window", "--match", f"id:{ident}")
     # cmux: focusing a tab only selects it inside its pane, so walk up and focus each level
     cmux = str(HOME / ".cmux" / "bin" / "cmux")
 

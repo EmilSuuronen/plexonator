@@ -77,7 +77,8 @@ def find_agents(names, procs, mux, tokens):
         try:
             with q.oneshot():
                 cpu, mem, cwd, started = q.cpu_percent(None), q.memory_info().rss, q.cwd(), q.create_time()
-            pane = next((mux[a.pid] for a in [q, *q.parents()] if a.pid in mux), {})  # q itself: `tmux new-window claude`
+            # q itself: `tmux new-window claude`. WezTerm panes are keyed by tty instead of pid.
+            pane = next((mux[a.pid] for a in [q, *q.parents()] if a.pid in mux), None) or mux.get(q.terminal(), {})
         except psutil.Error:
             continue
         log = session_log(name, cwd, pane.get("sid"), tokens)

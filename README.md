@@ -3,7 +3,7 @@
 One terminal pane that shows every AI coding agent you have running: which ones need you, what each
 one is doing, and how many tokens and how much of your machine they are eating.
 
-Made for people who run a lot of Claude Code, Codex and friends side by side in tmux or cmux.
+Made for people who run a lot of Claude Code, Codex and friends side by side in tmux, zellij, WezTerm, kitty or cmux.
 
 ![plexonator showing nine agents, system resources and token totals](docs/shots/hero.svg)
 
@@ -25,7 +25,7 @@ The installer puts a self-contained build in `~/.local/share/plexonator` and a `
 - **Agent table.** Every running agent with its project, task, state (working, needs you, done, idle),
   context-window use, session tokens, CPU, memory and pane.
 - **Agent details.** Press `enter` on an agent: last prompt, last tool call, last reply, model, branch.
-- **Jump to the pane.** Press `g` and tmux focuses the pane that agent runs in.
+- **Jump to the pane.** Press `g` and your multiplexer focuses the pane that agent runs in.
 - **Token totals.** Today, 7 days and all time for Claude Code and Codex, plus Codex rate limits.
 - **System panel.** CPU, memory, swap, disk, network, and what your agents add up to.
 - **Themes and settings.** Press `s`; changes apply live and are saved.
@@ -70,9 +70,13 @@ write (`~/.claude/projects`, `~/.codex/sessions`). Nothing is sent anywhere.
 - Claude logs do not state the context window size, so it is assumed to be 200K (1M once a session
   goes past 200K).
 - Two agents of the same kind in the same folder can be mixed up outside cmux.
-- Pane mapping works with tmux and cmux. In other terminals you still get the table.
-- `g` works in tmux only for now. cmux accepts the focus request, but its terminal client keeps its
-  own focus and does not follow it.
+- Pane mapping and `g` work in tmux, zellij, WezTerm and kitty. In other terminals you still get the table.
+- kitty needs remote control on a socket: set `allow_remote_control yes` and
+  `listen_on unix:/tmp/kitty-{kitty_pid}` in `kitty.conf`, then restart kitty.
+- To find zellij panes, plexonator reads the two `ZELLIJ_` variables of each pane's shell. Zellij and
+  WezTerm were tested without a desktop window, kitty on a virtual display.
+- In cmux, panes are mapped but `g` does not move your view yet: cmux accepts the focus request, but
+  its terminal client keeps its own focus.
 
 ## Development
 
