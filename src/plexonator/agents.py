@@ -11,7 +11,7 @@ import psutil
 
 from . import config
 from .config import HOME, load_json, save_json
-from .demo import DEMO_DETAIL, DEMO_PEEK, demo_agents, demo_tokens
+from .demo import DEMO_CHAT, DEMO_DETAIL, DEMO_PEEK, demo_agents, demo_tokens
 from .mux import mux_map, peek, send
 from .tokens import SOURCES, scan_file, totals
 
@@ -215,17 +215,60 @@ def codex_detail(d, out):
         out.setdefault("tool", tool_line(p.get("name"), p.get("arguments", p.get("input"))))
 
 
+def _tail(log, size):
+    """The whole lines in the last `size` bytes of a log."""
+    try:
+        with open(log, "rb") as f:
+            start = max(0, os.path.getsize(log) - size)
+            f.seek(start)
+            return f.read().split(b"\n")[1 if start else 0:]
+    except OSError:
+        return []
+
+
+def claude_chat(d, side=False):
+    if bool(d.get("isSidechain")) != side or d.get("isMeta") or d.get("type") not in ("user", "assistant"):
+        return []
+    content = d["message"].get("content")
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content or []
+    out = []
+    for b in blocks:
+        text = (b.get("text") or "").strip()
+        if b.get("type") == "text" and text and not text.startswith("<"):  # "<": commands, hook and system notes
+            out.append({"role": "you" if d["type"] == "user" else "agent", "text": text})
+        elif b.get("type") == "tool_use":
+            out.append({"role": "tool", "text": tool_line(b.get("name"), b.get("input"))})
+    return out
+
+
+def codex_chat(d, side=False):
+    p = d.get("payload") or {} if d.get("type") == "response_item" else {}
+    if p.get("type") == "message" and p.get("role") in ("user", "assistant"):
+        text = " ".join(c.get("text", "") for c in p.get("content") or [] if isinstance(c, dict)).strip()
+        return [{"role": "you" if p["role"] == "user" else "agent", "text": text}] if text and not text.startswith("<") else []
+    if p.get("type") in ("function_call", "custom_tool_call"):
+        return [{"role": "tool", "text": tool_line(p.get("name"), p.get("arguments", p.get("input")))}]
+    return []
+
+
+def read_chat(log, name, side=False, keep=80, tail=8_000_000):
+    """The conversation at the end of a session log: [{role: you | agent | tool, text}], oldest first."""
+    parse, out = claude_chat if name == "claude" else codex_chat, []
+    for line in _tail(log, tail):
+        if b'"type":"api-request' in line[:200]:  # Claude's request copies: big, and never a message
+            continue
+        try:
+            out += parse(json.loads(line), side)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return out[-keep:]
+
+
 def read_detail(log, name, tail=400_000, side=False):
     """Last prompt, reply and tool call from the end of a session log. Missing parts stay absent.
     side: the log is a Claude subagent's, where every line is marked as a sidechain."""
     out = {}
-    try:
-        with open(log, "rb") as f:
-            start = max(0, os.path.getsize(log) - tail)
-            f.seek(start)
-            lines = f.read().split(b"\n")[1 if start else 0:]
-    except OSError:
-        return out
+    lines = _tail(log, tail)
     parse = claude_detail if name == "claude" else codex_detail
     for line in reversed(lines):
         try:
@@ -291,9 +334,10 @@ class Watcher:
     def detail(self, r, lines=12):
         """(log details, the last lines on its pane) for one row."""
         if self.demo:
-            return {**DEMO_DETAIL, "branch": r.get("branch"), **({"prompt": r["prompt"]} if r.get("sub") else {})}, \
+            return {**DEMO_DETAIL, "chat": DEMO_CHAT, "branch": r.get("branch"), **({"prompt": r["prompt"]} if r.get("sub") else {})}, \
                 DEMO_PEEK if r["state"] == "needs" else ""
         d = read_detail(r["log"], r["name"], side=bool(r.get("sub"))) if r["log"] else {}
+        d["chat"] = read_chat(r["log"], r["name"], side=bool(r.get("sub"))) if r["log"] else []
         if r.get("sub"):
             d["prompt"] = r.get("prompt")  # a subagent gets one prompt, at the start of its log
         return d, peek(r["target"], lines)

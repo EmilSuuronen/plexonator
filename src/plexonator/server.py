@@ -240,7 +240,8 @@ class Remote:
             return 404, {"error": "That agent is gone." if parts[:1] == ["agents"] else "Not found."}
         if method == "GET" and len(parts) == 2:
             d, screen = self.watch.detail(r, 40)
-            return 200, {**public(r), "branch": d.get("branch"), "screen": screen,
+            chat = [{**m, "text": m["text"][:6000]} for m in d.get("chat", [])]
+            return 200, {**public(r), "branch": d.get("branch"), "screen": screen, "chat": chat,
                          **{k: str(d.get(k) or "")[:limit] for k, limit in (("prompt", 2000), ("tool", 400), ("reply", 4000))}}
         if method == "POST" and len(parts) == 3 and parts[2] in ("key", "reply"):
             if not allowed("reply"):

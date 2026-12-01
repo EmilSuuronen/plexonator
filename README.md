@@ -75,8 +75,9 @@ screen" makes it open like an app. Press `p` for a code for another device.
 
 Without a dashboard open, `plexonator --serve` serves the page on its own.
 
-The page lists the agents and their subagents; tap one for its live pane, Approve and Deny (with ↑ ↓ to
-pick another answer), a box to prompt it, and its last prompt, tool call and reply. "Start a new agent"
+The page lists the agents and their subagents. Tap one for a chat with it: the conversation from its
+session log, a message box, and Approve and Deny (with ↑ ↓ to pick another answer) when it asks
+something. ⌨ shows its live terminal and keys. "New agent"
 picks an agent, a first prompt and any folder on the computer: in cmux it opens as a new tab in the pane
 you look at, otherwise as a new tmux window. In the dashboard, `a` does the same.
 

@@ -18,7 +18,7 @@ from textual.widgets import DataTable, Input
 
 from . import config
 from .agents import press
-from .agents import agent_name, agent_state, checkout, conflicts, read_detail, subagents
+from .agents import agent_name, agent_state, checkout, conflicts, read_chat, read_detail, subagents
 from .cli import newer
 from .config import DEFAULTS, load_json, save_json
 from .fmt import STATES, ctx_pct, detail_text, dur, human
@@ -62,6 +62,7 @@ def selftest():
     assert k == {11: {"where": "kitty 2.9", "title": "t", "sid": None, "target": ["kitty", 9]}}, k
     assert wezterm_panes(None) == {} and kitty_panes(None) == {} and zellij_panes([], None) == {}
     selftest_agents()
+    selftest_chat()
     selftest_conflicts()
     selftest_panes()
     selftest_server()
@@ -170,6 +171,30 @@ def selftest_subagents(tmp):
     assert r["tok"] == [7, 1, 0, 0] and r["started"] < now - 86400 and rows[1]["tok"] is None
     assert read_detail(running, "claude", side=True).get("reply") == "found it" and read_detail(running, "claude") == {}
     assert subagents({**parent, "name": "codex"}, {}, now) == [] and subagents({**parent, "log": None}, {}, now) == []
+
+
+def selftest_chat():
+    """The phone's chat: what was said and done, without commands, notes, tool output or subagent lines."""
+    log = Path(tempfile.mkdtemp()) / "s.jsonl"
+    say = lambda kind, content, **kw: json.dumps({"type": kind, "message": {"content": content}, **kw})
+    log.write_text("\n".join([
+        say("user", "fix the bug"), say("user", "<command-name>/clear</command-name>"), say("user", "noted", isMeta=True),
+        say("assistant", [{"type": "thinking", "thinking": "hm"}, {"type": "text", "text": "On it."}]),
+        say("assistant", [{"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]),
+        say("user", [{"type": "tool_result", "content": "a.py"}]), say("assistant", [{"type": "text", "text": "side"}], isSidechain=True),
+        '{"broken', json.dumps({"type": "api-request", "message": {"content": "x"}})]))
+    assert read_chat(log, "claude") == [{"role": "you", "text": "fix the bug"}, {"role": "agent", "text": "On it."},
+                                        {"role": "tool", "text": "Bash ls"}], read_chat(log, "claude")
+    assert read_chat(log, "claude", side=True) == [{"role": "agent", "text": "side"}]
+    item = lambda p: json.dumps({"type": "response_item", "payload": p})
+    log.write_text("\n".join([
+        item({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>"}]}),
+        item({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "go"}]}),
+        item({"type": "function_call", "name": "shell", "arguments": '{"command": "make"}'}),
+        item({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Done."}]}),
+        json.dumps({"type": "event_msg", "payload": {"type": "user_message", "message": "go"}})]))
+    assert read_chat(log, "codex") == [{"role": "you", "text": "go"}, {"role": "tool", "text": "shell make"},
+                                       {"role": "agent", "text": "Done."}], read_chat(log, "codex")
 
 
 def selftest_conflicts():
