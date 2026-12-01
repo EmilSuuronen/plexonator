@@ -41,6 +41,13 @@ DEMO_CHAT = [
     {"role": "tool", "text": "Grep legacy.get"},
     {"role": "tool", "text": "Edit src/auth/middleware.ts"},
     {"role": "agent", "text": "The middleware now reads from the session store:\n\n```ts\nconst user = await sessions.get(token)\n```\n\nAll 42 auth tests pass."},
+    {"role": "you", "text": "What changed, in short?"},
+    {"role": "agent", "text": "## Summary\n\nThe **session store** replaces the legacy lookup in three places:\n\n"
+     "1. `src/auth/middleware.ts` reads the store\n2. `src/routes/billing.ts` drops `legacy.get()`\n"
+     "   - the staging migration still uses it\n3. Tests cover the expired-session case\n\n"
+     "| File | Change |\n|---|---|\n| middleware.ts | store read |\n| billing.ts | *removed* legacy call |\n\n"
+     "> The migration rewrites rows in place, so I will ask before running it.\n\n"
+     "Run it with:\n\n```bash\nnpm run migrate:sessions -- --env staging\n```\n\nDocs: https://example.com/sessions"},
     {"role": "you", "text": "Nice. Run the staging migration too."},
     {"role": "tool", "text": "Bash npm run migrate:sessions -- --env staging"},
 ]

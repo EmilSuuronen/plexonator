@@ -91,16 +91,41 @@ header .sub { color: var(--dim); font-size: .8rem; white-space: nowrap; overflow
 
 /* chat */
 .msgs { display: flex; flex-direction: column; gap: .45rem; }
-.msg { max-width: 88%; padding: .55rem .8rem; border-radius: 1.1rem; overflow-wrap: anywhere; white-space: pre-wrap; }
-.msg.bot { align-self: flex-start; background: var(--panel); border-bottom-left-radius: .35rem; }
-.msg.you { align-self: flex-end; background: var(--you); color: #fff; border-bottom-right-radius: .35rem; }
+.msg { max-width: 88%; padding: .55rem .85rem; border-radius: 1.1rem; overflow-wrap: anywhere; }
+.msg.you { align-self: flex-end; background: var(--you); color: #fff; border-bottom-right-radius: .35rem; white-space: pre-wrap; }
+/* the agent's text reads as a document: full width, no bubble */
+.msg.bot { align-self: stretch; max-width: none; position: relative; padding: .35rem .15rem 1.6rem; border-radius: 0; }
+.msg.bot > :first-child { margin-top: 0; }
+.msg.bot p { margin: .5rem 0; }
+.msg.bot .h { margin: 1rem 0 .4rem; font-weight: 700; color: #e0e6ff; } .msg.bot .h1 { font-size: 1.2rem; } .msg.bot .h2 { font-size: 1.08rem; }
+.msg.bot ul, .msg.bot ol { margin: .45rem 0; padding-left: 1.35rem; } .msg.bot li { margin: .2rem 0; } .msg.bot li::marker { color: var(--accent); }
+.msg.bot blockquote { margin: .5rem 0; padding: .1rem .8rem; border-left: 3px solid var(--line); color: var(--dim); }
+.msg.bot hr { border: 0; border-top: 1px solid var(--line); margin: .9rem 0; }
+.msg.bot a { color: var(--done); }
+.msg.bot strong { color: #e0e6ff; }
+.table { overflow-x: auto; margin: .5rem 0; border: 1px solid var(--line); border-radius: .6rem; }
+.msg table { border-collapse: collapse; font-size: .88rem; min-width: 100%; }
+.msg th, .msg td { padding: .35rem .6rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.msg th { background: var(--panel); color: #e0e6ff; } .msg tr:last-child td { border-bottom: 0; }
+.cblock { margin: .55rem 0; border-radius: .7rem; background: #0e0e14; border: 1px solid var(--line); overflow: hidden; }
+.code-head { display: flex; align-items: center; justify-content: space-between; padding: .15rem .3rem .15rem .75rem;
+             background: #13131c; color: var(--dim); font: 11.5px var(--mono); border-bottom: 1px solid var(--line); }
+.msg .cblock pre { margin: 0; padding: .6rem .75rem; border: 0; border-radius: 0; background: none; }
+.copy { flex: none; border: 0; border-radius: .5rem; padding: .3rem .6rem; background: transparent; color: var(--dim);
+        font: 600 .78rem system-ui, sans-serif; cursor: pointer; }
+.copy:active, .copy.done { background: var(--raise); color: var(--working); }
+.msg.bot > .copy { position: absolute; right: 0; bottom: 0; }
+.msg.bot.short { padding-bottom: .35rem; }
 .msg.you.pending { opacity: .55; }
-.msg pre { margin: .4rem 0; padding: .55rem .65rem; border-radius: .6rem; background: #0e0e14; overflow-x: auto;
+.msg pre { margin: .4rem 0; -webkit-user-select: text; user-select: text; padding: .55rem .65rem; border-radius: .6rem; background: #0e0e14; overflow-x: auto;
            font: 12.5px/1.4 var(--mono); white-space: pre; }
 .msg code { font: .88em var(--mono); background: #0004; padding: .05rem .3rem; border-radius: .3rem; }
-.tool { align-self: flex-start; max-width: 100%; display: flex; gap: .4rem; color: var(--dim); font: 12px/1.4 var(--mono);
+.tool { align-self: stretch; max-width: 100%; display: flex; align-items: center; gap: .5rem; color: var(--dim); font: 12px/1.4 var(--mono);
         padding: .1rem .4rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tool span { overflow: hidden; text-overflow: ellipsis; }
+.tool .tname { flex: none; padding: .05rem .45rem; border-radius: .4rem; background: var(--panel); color: var(--accent); font-weight: 600; }
+.tool .targ { flex: 1; min-width: 0; }
+.tool .copy { padding: .15rem .45rem; font-size: .72rem; }
 .tool b { flex: none; margin-left: auto; font-weight: 400; padding: 0 .45rem; border-radius: .6rem; background: var(--raise); }
 .tools { align-self: stretch; } .tools summary { list-style: none; cursor: pointer; } .tools summary::-webkit-details-marker { display: none; }
 .tools[open] summary b { display: none; } .tools[open] { display: flex; flex-direction: column; }
@@ -227,19 +252,126 @@ function header(back, title, subtitle, ...extra) {
   bar.replaceChildren(...nodes, text, ...extra);
 }
 
-// text with ``` fences and `code`, built as nodes: never parsed as HTML
-function rich(text) {
+// ── copying: navigator.clipboard exists on https only, so the plain page falls back to a hidden textarea ──
+async function copy(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (e) {
+    const area = Object.assign($("textarea"), {value: text});
+    area.style.cssText = "position:fixed;opacity:0";
+    document.body.append(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+  }
+  if (btn) { const was = btn.textContent; btn.textContent = "Copied"; btn.classList.add("done");
+             setTimeout(() => { btn.textContent = was; btn.classList.remove("done"); }, 1400); }
+}
+const copyButton = (text, label = "Copy") => {
+  const b = button("copy", label, e => { e.preventDefault(); e.stopPropagation(); copy(text, b); });
+  b.ariaLabel = "Copy";
+  return b;
+};
+
+// ── markdown: the common parts agents write, built as nodes; text from logs is never parsed as HTML ──
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+?\*\*|__[^_\n]+?__)|(\[[^\]\n]+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"])|(\*[^*\s][^*\n]*?\*)|(~~[^~\n]+~~)/;
+
+function inline(text) {
   const out = [];
-  const parts = text.split(/```[^\n]*\n?/);
-  parts.forEach((part, i) => {
-    if (i % 2) return out.push($("pre", "", part.replace(/\n$/, "")));
-    if (i) part = part.replace(/^\n+/, "");  // the block's own margin is the gap
-    if (i < parts.length - 1) part = part.replace(/\n+$/, "");
-    part.split(/(`[^`\n]+`)/).forEach(bit => {
-      if (/^`[^`]+`$/.test(bit)) out.push($("code", "", bit.slice(1, -1)));
-      else if (bit) out.push(document.createTextNode(bit));
-    });
-  });
+  while (text) {
+    const m = INLINE.exec(text);
+    if (!m) { out.push(document.createTextNode(text)); break; }
+    if (m.index) out.push(document.createTextNode(text.slice(0, m.index)));
+    const t = m[0];
+    if (m[1]) out.push($("code", "", t.slice(1, -1)));
+    else if (m[2]) { const b = $("strong"); b.append(...inline(t.slice(2, -2))); out.push(b); }
+    else if (m[3]) {
+      const [, label, href] = /^\[([^\]]+)\]\((.+)\)$/.exec(t);
+      out.push(Object.assign($("a", "", label), {href, target: "_blank", rel: "noopener noreferrer"}));
+    }
+    else if (m[4]) out.push(Object.assign($("a", "", t), {href: t, target: "_blank", rel: "noopener noreferrer"}));
+    else if (m[5]) { const i = $("em"); i.append(...inline(t.slice(1, -1))); out.push(i); }
+    else { const d = $("del"); d.append(...inline(t.slice(2, -2))); out.push(d); }
+    text = text.slice(m.index + t.length);
+  }
+  return out;
+}
+
+function codeBlock(lang, code) {
+  const box = $("div", "cblock"), head = $("div", "code-head");
+  head.append($("span", "", lang || "code"), copyButton(code));
+  box.append(head, $("pre", "", code));
+  return box;
+}
+
+const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/, RULE = /^\s*([-*_])(\s*\1){2,}\s*$/, FENCE = /^\s*(```|~~~)\s*([\w+#.-]*)/;
+const cells = line => line.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+const startsBlock = (line, next) => FENCE.test(line) || /^#{1,6}\s/.test(line) || LIST.test(line) || /^\s*>/.test(line)
+  || RULE.test(line) || (/^\s*\|/.test(line) && /^\s*\|?\s*:?-+/.test(next || ""));
+
+function markdown(text) {
+  const lines = text.replace(/\r/g, "").split("\n"), out = [];
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    let m;
+    if (!line.trim()) { i++; continue; }
+    if ((m = FENCE.exec(line))) {
+      const body = [];
+      for (i++; i < lines.length && !lines[i].trim().startsWith(m[1]); i++) body.push(lines[i]);
+      i++;
+      out.push(codeBlock(m[2], body.join("\n")));
+    } else if ((m = /^(#{1,6})\s+(.*)$/.exec(line))) {
+      const h = $("p", "h h" + Math.min(m[1].length, 3));
+      h.append(...inline(m[2].replace(/\s#+$/, "")));
+      out.push(h); i++;
+    } else if (RULE.test(line)) {
+      out.push($("hr")); i++;
+    } else if (/^\s*>/.test(line)) {
+      const body = [];
+      for (; i < lines.length && /^\s*>/.test(lines[i]); i++) body.push(lines[i].replace(/^\s*>\s?/, ""));
+      const q = $("blockquote");
+      q.append(...markdown(body.join("\n")));
+      out.push(q);
+    } else if (LIST.test(line)) {
+      const ordered = /\d/.test(LIST.exec(line)[2]), list = $(ordered ? "ol" : "ul");
+      if (ordered) list.start = parseInt(LIST.exec(line)[2], 10);
+      let item = null;
+      for (; i < lines.length; i++) {
+        const l = lines[i], lm = LIST.exec(l);
+        if (lm) {
+          item = $("li");
+          const numbered = /\d/.test(lm[2]);
+          if (numbered) item.value = parseInt(lm[2], 10);  // keep the agent's own numbers
+          if (numbered !== ordered) item.style.listStyleType = numbered ? "decimal" : "disc";  // a bullet nested in a numbered list
+          item.style.marginLeft = Math.min(Math.floor(lm[1].length / 2), 4) + "rem";  // nested items: indent, kept flat
+          item.append(...inline(lm[3]));
+          list.append(item);
+        } else if (l.trim() && /^\s{2,}/.test(l) && item) {
+          item.append(document.createElement("br"), ...inline(l.trim()));  // a wrapped item
+        } else break;
+      }
+      out.push(list);
+    } else if (/^\s*\|/.test(line) && /^\s*\|?\s*:?-+/.test(lines[i + 1] || "")) {
+      const table = $("table"), head = $("tr");
+      for (const c of cells(line)) { const th = $("th"); th.append(...inline(c)); head.append(th); }
+      table.append(head);
+      for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) {
+        const tr = $("tr");
+        for (const c of cells(lines[i])) { const td = $("td"); td.append(...inline(c)); tr.append(td); }
+        table.append(tr);
+      }
+      const wrap = $("div", "table");
+      wrap.append(table);
+      out.push(wrap);
+    } else {
+      const p = $("p");
+      for (let first = true; i < lines.length && lines[i].trim() && (first || !startsBlock(lines[i], lines[i + 1])); i++, first = false) {
+        if (!first) p.append(document.createElement("br"));
+        p.append(...inline(lines[i]));
+      }
+      out.push(p);
+    }
+  }
   return out;
 }
 
@@ -397,14 +529,21 @@ function showAgent(id) {
     if (!await post("reply", {text})) { sent = sent.filter(s => s.text !== text); box.value = text; grow(); draw(true); }
   }
 
+  function tool(text, more) {
+    const t = $(more ? "summary" : "div", "tool"), cut = text.indexOf(" ");
+    const name = cut < 0 ? text : text.slice(0, cut), arg = cut < 0 ? "" : text.slice(cut + 1);
+    t.append($("span", "tname", name), $("span", "targ", arg));
+    if (more) t.append($("b", "", "+" + more));
+    if (arg) t.append(copyButton(arg));
+    return t;
+  }
+
   function bubble(m) {
-    if (m.role === "tool") {
-      const t = $("div", "tool");
-      t.append("⚙", $("span", "", m.text));
-      return t;
-    }
-    const b = $("div", m.role === "you" ? "msg you" : "msg bot");
-    b.append(...rich(m.text));
+    if (m.role === "tool") return tool(m.text);
+    if (m.role === "you") return $("div", "msg you", m.text);
+    const b = $("div", "msg bot");
+    b.append(...markdown(m.text));
+    if (m.text.length > 160 || m.text.includes("\n")) b.append(copyButton(m.text)); else b.classList.add("short");
     return b;
   }
 
@@ -416,9 +555,8 @@ function showAgent(id) {
       let j = i;
       while (j < chat.length && chat[j].role === "tool") j++;
       if (j - i === 1) { out.push(bubble(chat[i++])); continue; }
-      const run = $("details", "tools"), sum = $("summary", "tool");
-      sum.append("⚙", $("span", "", chat[j - 1].text), $("b", "", "+" + (j - i - 1)));
-      run.append(sum, ...chat.slice(i, j - 1).map(bubble));
+      const run = $("details", "tools");
+      run.append(tool(chat[j - 1].text, j - i - 1), ...chat.slice(i, j - 1).map(bubble));
       out.push(run);
       i = j;
     }
@@ -446,14 +584,17 @@ function showAgent(id) {
       if (main.firstChild !== screen) main.replaceChildren(screen, facts, ...more);
     } else {
       const s = JSON.stringify([chat.length, chat.slice(-3), sent.map(x => x.text), a.state]);
-      if (s !== sig || force) {
+      const selecting = !force && String(getSelection()).length && msgs.contains(getSelection().anchorNode);
+      if ((s !== sig || force) && !selecting) {
         sig = s;
         const stick = force || nearBottom() || !msgs.childElementCount;
+        const opened = [...msgs.querySelectorAll("details")].map((d, n) => d.open && n).filter(n => n !== false);
         const nodes = chat.length ? fold(chat) : [$("p", "start", a.sub ? "No messages yet." : "No conversation found in this agent's log yet.")];
         if (chat.length && chat.length >= 80) nodes.unshift($("p", "start", "Earlier messages are in the terminal."));
         for (const s of sent) nodes.push(Object.assign(bubble({role: "you", text: s.text}), {className: "msg you pending"}));
         if (a.state === "working") { const t = $("div", "typing"); t.append($("i"), $("i"), $("i")); nodes.push(t); }
         msgs.replaceChildren(...nodes);
+        msgs.querySelectorAll("details").forEach((d, n) => { d.open = opened.includes(n); });
         if (main.firstChild !== msgs) { main.replaceChildren(msgs, jump); main.onscroll = () => { jump.hidden = nearBottom(); }; }
         if (stick) requestAnimationFrame(toBottom); else jump.hidden = false;
       }
