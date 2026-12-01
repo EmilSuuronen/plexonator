@@ -12,7 +12,9 @@ case "$(uname -m)" in
 esac
 
 # shortcut: no checksum check, the download is trusted as far as HTTPS to GitHub; add one if releases get mirrored
-url="https://github.com/EmilSuuronen/plexonator/releases/latest/download/plexonator-linux-$arch.tar.gz"
+# --update names the version it found: "latest" can still point at the one before for a few minutes
+release=${PLEXONATOR_VERSION:+download/v$PLEXONATOR_VERSION}
+url="https://github.com/EmilSuuronen/plexonator/releases/${release:-latest/download}/plexonator-linux-$arch.tar.gz"
 dest="${XDG_DATA_HOME:-$HOME/.local/share}/plexonator"
 bin="$HOME/.local/bin"
 tmp=$(mktemp -d)

@@ -96,7 +96,7 @@ def update():
     fd, path = tempfile.mkstemp(suffix=".sh")
     os.write(fd, script)
     os.close(fd)
-    env = dict(os.environ)
+    env = {**os.environ, "PLEXONATOR_VERSION": latest}
     # the bundle points the loader at its own libraries; curl and tar must get the system's back
     env.pop("LD_LIBRARY_PATH", None)
     if "LD_LIBRARY_PATH_ORIG" in env:
