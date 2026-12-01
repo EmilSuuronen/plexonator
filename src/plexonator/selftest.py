@@ -375,7 +375,7 @@ async def selftest_phone():
         await pilot.click(next(k for k in app.screen.query("FooterKey") if k.key == "escape"))
         await pilot.pause()
         assert app.screen is app.main
-        app.cfg["replies"] = True
+        app.cfg.update(replies=True, agents="sh")  # an agent every machine has: CI has no claude or codex
         await pilot.press("a")  # new agent: next to the selected one, Cancel by tap
         assert isinstance(app.screen, NewAgent) and app.screen.query_one("#new-folder", Input).value.startswith("~/code/")
         app.screen.query_one("#new-folder", Input).value = "/nonexistent"
