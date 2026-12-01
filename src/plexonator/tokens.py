@@ -60,8 +60,9 @@ def feed_claude(line, st):
                 _edited(st, block["input"].get("file_path") or block["input"].get("notebook_path"), d["timestamp"])
     except (ValueError, KeyError, TypeError, AttributeError):
         pass
-    if not d.get("isSidechain"):
-        st["ctx"], st["model"] = v[0] + v[2] + v[3], m.get("model")  # what the last request carried in
+    # what the last request carried in; a subagent's requests are kept apart from its session's own
+    side = "s" if d.get("isSidechain") else ""
+    st[side + "ctx"], st[side + "model"] = v[0] + v[2] + v[3], m.get("model")
 
 
 def feed_codex(line, st):

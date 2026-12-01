@@ -1,8 +1,13 @@
 """tmux, cmux, zellij, WezTerm and kitty: which pane a process lives in, and how to focus, read and type into it."""
 import json
 import os
+import re
+import secrets
+import shlex
 import shutil
 import subprocess
+import time
+from pathlib import Path
 
 import psutil
 
@@ -85,6 +90,12 @@ def mux_map(cmux_pids):
             if pid.isdigit():
                 out[int(pid)] = {"where": "tmux " + where, "title": title, "sid": None, "target": ["tmux", pane_id]}
     cmux = HOME / ".cmux" / "bin" / "cmux"
+    if cmux.exists() and not os.environ.get("CMUX_TUI_SOCKET"):
+        # outside a cmux pane (over SSH, or --serve started elsewhere) cmux must be told its session socket.
+        # shortcut: takes the first session when several run; add a choice if anyone runs more than one
+        sockets = sorted(Path(f"/run/user/{os.getuid()}/cmux-tui-{os.getuid()}").glob("*.sock"))
+        if sockets:
+            os.environ["CMUX_TUI_SOCKET"] = str(sockets[0])  # inherited by every cmux call: peek, send, jump
     if cmux.exists() and any(k.startswith("CMUX_") for k in os.environ):
         try:
             terms = json.loads(_run(str(cmux), "--json", "terminal", "list") or "[]")
@@ -145,9 +156,11 @@ def jump(target):
 def _pane(target):
     """(kind, the id its read and write commands take), or (None, None) when there is no pane."""
     kind, *ids = target or [None]
-    if not ids or ids[0] in (None, ""):
+    if not ids or ids[-1 if kind == "cmux" else 0] in (None, ""):
         return None, None
-    return kind, str(ids[-1] if kind == "cmux" else ids[0])  # cmux: the terminal id, not the tab
+    if kind == "cmux":
+        return kind, str(ids[-1])  # the terminal id (or an agent name), not the tab
+    return kind, str(ids[0])
 
 
 def peek(target, rows=12):
@@ -164,7 +177,7 @@ def peek(target, rows=12):
     return "\n".join(line.rstrip() for line in lines[-rows:])
 
 
-KEYS = {"enter": "\r", "escape": "\x1b"}
+KEYS = {"enter": "\r", "escape": "\x1b", "up": "\x1b[A", "down": "\x1b[B"}  # up, down: pick an answer
 
 
 def send(target, text="", key=None):
@@ -184,4 +197,49 @@ def send(target, text="", key=None):
         steps = ([(*cmux, "write", "--text", text)] if text else []) + ([(*cmux, "keys", key)] if raw else [])
     else:
         steps = []  # shortcut: zellij types into the focused pane only; add it when write-chars takes a pane id
-    return bool(steps) and all(_ok(*s) for s in steps)
+    ok = bool(steps)
+    for i, step in enumerate(steps):
+        if i and text and raw:
+            # Claude Code reads keys that arrive right after text as part of a paste: the enter would only
+            # add a line. A short pause makes it a key press of its own.
+            time.sleep(0.4)
+        ok = ok and _ok(*step)
+    return ok
+
+
+def spawn(folder, agent, prompt="", pane="current"):
+    """Start `agent` in `folder`: a new tab in cmux (in `pane`, the one the person looks at, so it is not
+    split smaller each time), else a new tmux window. Returns (started, what to tell the person)."""
+    exe = shutil.which(agent)
+    if not exe:
+        return False, f"{agent} is not installed on this computer."
+    if not os.path.isdir(folder):
+        return False, f"{folder} is not a folder."
+    name = re.sub(r"[^A-Za-z0-9]+", "-", os.path.basename(folder.rstrip("/")) or "home")[:20].strip("-") + "-" + secrets.token_hex(2)
+    cmux = HOME / ".cmux" / "bin" / "cmux"
+    if cmux.exists() and os.environ.get("CMUX_TUI_SOCKET"):
+        try:
+            r = subprocess.run([str(cmux), "--json", "agent", "start", name, "--pane", pane, "--cwd", folder, "--no-focus",
+                                "--cmd", shlex.quote(exe), "--timeout", "60s"], capture_output=True, text=True, timeout=75)
+        except (OSError, subprocess.SubprocessError):
+            return False, "cmux did not answer."
+        if r.returncode in (4, 124):  # a startup question (such as trusting a new folder) or slow: it runs, but not ready
+            return True, f"Started {agent} in {name}, but it is not ready for a prompt: it may ask something first. " \
+                         "Answer it from its page, then send your prompt."
+        if r.returncode != 0:
+            try:
+                reason = json.loads(r.stdout or r.stderr)["reason"]
+            except (ValueError, KeyError, TypeError):
+                reason = ((r.stderr or r.stdout).strip().splitlines() or ["no reason given"])[-1]
+            return False, f"cmux could not start it: {str(reason)[:200]}"
+        if prompt and not send(["cmux", None, name], prompt, "enter"):
+            return True, f"Started {agent} in {name}, but the prompt could not be typed. Send it from its page."
+        return True, f"Started {agent} in {name}."
+    if shutil.which("tmux"):
+        if prompt.startswith("-"):  # passed as an argument: a dash would make it an option of the agent
+            return False, "In tmux a prompt cannot start with a dash."
+        window = ("-d", "-c", folder, "-n", name, "--", exe, *([prompt] if prompt else []))
+        if _ok("tmux", "new-window", *window) or _ok("tmux", "new-session", "-s", "plexonator", *window):
+            return True, f"Started {agent} in tmux window {name}."
+        return False, "tmux could not start it."
+    return False, "Starting agents needs cmux or tmux."

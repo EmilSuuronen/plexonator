@@ -45,6 +45,10 @@ DEMO_DETAIL = {
 }
 
 
+# Subagents of the session with this task: type, task, seconds idle, state, context tokens, session tokens.
+DEMO_SUBS = {"Port shaders to WGSL": [
+    ("general-purpose", "Convert the particle shaders", 0, "working", 64_000, 7_300_000),
+    ("Explore", "Find every GLSL include", 95, "done", 38_000, 1_900_000)]}
 DEMO_PEEK = """\
 ● Three call sites still used legacy.get(); two are updated. The last one is the staging
   migration, which rewrites rows in place.
@@ -63,12 +67,16 @@ def demo_agents(scenario):
     now, rows = time.time(), []
     for i, (name, cwd, title, where, cpu, mem, up, idle, state, ctx, tok, model, branch) in enumerate(DEMO[scenario]):
         hook = {"state": "needs", "message": "Claude needs your permission to use Bash", "ts": now} if state == "needs" else None
-        rows.append({"name": name, "pid": 4000 + i, "cpu": cpu + random.uniform(0, 5) * (state == "working"),
+        rows.append({"id": 4000 + i, "name": name, "pid": 4000 + i, "cpu": cpu + random.uniform(0, 5) * (state == "working"),
                      "mem": mem * 1e6, "cwd": cwd, "started": now - up * 60, "act": now - idle - 2,
                      "state": state, "where": where, "title": title, "target": None, "log": None, "hook": hook,
                      "model": model, "ctx": ctx, "win": 258_000 if name == "codex" else 200_000,
                      "tok": tok and [int(tok * f) for f in (0.001, 0.02, 0.95, 0.029)], "branch": branch, "repo": cwd,
                      "edits": {cwd + "/src/auth/middleware.ts": now} if cwd.endswith("orbital-api") else None})
+        for j, (kind, task, quiet, sub_state, sub_ctx, sub_tok) in enumerate(DEMO_SUBS.get(title, [])):
+            rows.append({**rows[-1 - j], "id": f"sub{j}", "sub": kind, "title": task, "cpu": 0, "mem": 0, "state": sub_state,
+                         "started": now - 600, "act": now - quiet - 2, "ctx": sub_ctx, "repo": None, "edits": None,
+                         "tok": [int(sub_tok * f) for f in (0.001, 0.02, 0.95, 0.029)], "prompt": task + "."})
     return rows
 
 

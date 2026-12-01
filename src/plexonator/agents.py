@@ -2,14 +2,18 @@
 import json
 import os
 import re
+import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 import psutil
 
 from . import config
-from .config import HOME, load_json
-from .tokens import totals
+from .config import HOME, load_json, save_json
+from .demo import DEMO_DETAIL, DEMO_PEEK, demo_agents, demo_tokens
+from .mux import mux_map, peek, send
+from .tokens import SOURCES, scan_file, totals
 
 RUNTIMES = ("node", "bun", "deno", "python", "python3")
 
@@ -56,7 +60,7 @@ def agent_state(cpu, act, hook, now):
 
 def context_window(st):
     # shortcut: Claude logs do not state the window; assume 200K, or 1M once a session exceeds that
-    return st.get("win") or (1_000_000 if st.get("ctx", 0) > 200_000 or "[1m]" in str(st.get("model")) else 200_000)
+    return st.get("win") or (1_000_000 if (st.get("ctx") or 0) > 200_000 or "[1m]" in str(st.get("model")) else 200_000)
 
 
 def checkout(cwd):
@@ -84,7 +88,47 @@ def conflicts(rows, now, window=3600):
             else:
                 continue
             for x, y in ((a, b), (b, a)):
-                x["clash"].append((bool(files), f"{y['name']} ({y['where'] or 'pid ' + str(y['pid'])}){what}"))
+                x["clash"].append((bool(files), f"{y.get('sub') or y['name']} ({y['where'] or 'pid ' + str(y['pid'])}){what}"))
+    return rows
+
+
+SUB_STARTS = {}  # subagent log -> (start time, prompt): its first line, read once
+
+
+def subagents(parent, tokens, now, quiet=1800, linger=300):
+    """Rows for a Claude session's subagents: the running ones, and for `linger` seconds the finished ones.
+    Claude Code keeps them in <session>/subagents/agent-<id>.jsonl, each with a .meta.json beside it.
+    One that is neither finished nor wrote anything for `quiet` seconds was interrupted and is left out."""
+    rows, log = [], parent["log"]
+    if parent["name"] != "claude" or not log:
+        return rows
+    for sublog in sorted((log.parent / log.stem / "subagents").rglob("agent-*.jsonl")):
+        try:
+            act = sublog.stat().st_mtime
+        except OSError:
+            continue
+        if now - act > quiet:
+            continue  # checked first: an old session can hold hundreds of these
+        meta = load_json(sublog.with_suffix(".meta.json"), {})
+        if meta.get("finished") and now - act > linger:
+            continue
+        if str(sublog) not in SUB_STARTS:
+            try:
+                with open(sublog, "rb") as f:
+                    first = json.loads(f.readline())
+                prompt = first["message"]["content"]
+                SUB_STARTS[str(sublog)] = (datetime.fromisoformat(first["timestamp"].replace("Z", "+00:00")).timestamp(),
+                                           prompt if isinstance(prompt, str) else None)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                SUB_STARTS[str(sublog)] = (act, None)
+        started, prompt = SUB_STARTS[str(sublog)]
+        st = tokens.get("claude", {}).get(str(sublog), {})
+        own = {"ctx": st.get("sctx"), "model": st.get("smodel") or meta.get("model")}
+        rows.append({**parent, **own, "id": sublog.stem, "sub": str(meta.get("agentType") or "subagent"), "cpu": 0, "mem": 0,
+                     "started": started, "act": act, "state": "done" if meta.get("finished") else "working",
+                     "title": str(meta.get("description") or ""), "log": sublog, "hook": None, "prompt": prompt,
+                     "win": context_window(own), "repo": None, "edits": st.get("edits"),
+                     "tok": totals({"": st}) if st else None})
     return rows
 
 
@@ -117,17 +161,17 @@ def find_agents(names, procs, mux, tokens):
         except OSError:
             act = None
         hook = load_json(config.STATE / f"{log.stem}.json", None) if log and name == "claude" else None
-        rows.append({"name": name, "pid": pid, "cpu": cpu, "mem": mem, "cwd": cwd, "started": started,
+        rows.append({"id": pid, "name": name, "pid": pid, "cpu": cpu, "mem": mem, "cwd": cwd, "started": started,
                      "act": act, "state": agent_state(cpu, act, hook, now), "where": pane.get("where", ""),
                      "title": pane.get("title") or st.get("title", ""), "target": pane.get("target"),
                      "log": log, "hook": hook, "model": st.get("model"), "ctx": st.get("ctx"),
                      "win": context_window(st), "repo": checkout(cwd), "edits": st.get("edits"),
-                     # shortcut: subagent logs are separate files and are not added to their parent session
+                     # shortcut: a subagent's tokens show on its own row and are not added to its parent's
                      "tok": totals({"": st}) if st else None})
     for pid in set(procs) - set(found):
         del procs[pid]
     rows.sort(key=lambda r: (ORDER[r["state"]], -(r["act"] or 0)))
-    return rows
+    return [row for r in rows for row in (r, *subagents(r, tokens, now))]  # each subagent right under its session
 
 
 # ── agent detail ────────────────────────────────────────────────────────────
@@ -144,10 +188,10 @@ def tool_line(name, args):
     return f"{name} {args}".strip()
 
 
-def claude_detail(d, out):
+def claude_detail(d, out, side=False):
     if d.get("type") == "last-prompt":
         out.setdefault("prompt", d.get("lastPrompt"))
-    elif d.get("type") == "assistant" and not d.get("isSidechain"):
+    elif d.get("type") == "assistant" and bool(d.get("isSidechain")) == side:
         out.setdefault("branch", d.get("gitBranch"))
         for block in reversed(d["message"].get("content") or []):
             if block.get("type") == "text" and block.get("text", "").strip():
@@ -171,8 +215,9 @@ def codex_detail(d, out):
         out.setdefault("tool", tool_line(p.get("name"), p.get("arguments", p.get("input"))))
 
 
-def read_detail(log, name, tail=400_000):
-    """Last prompt, reply and tool call from the end of a session log. Missing parts stay absent."""
+def read_detail(log, name, tail=400_000, side=False):
+    """Last prompt, reply and tool call from the end of a session log. Missing parts stay absent.
+    side: the log is a Claude subagent's, where every line is marked as a sidechain."""
     out = {}
     try:
         with open(log, "rb") as f:
@@ -184,9 +229,71 @@ def read_detail(log, name, tail=400_000):
     parse = claude_detail if name == "claude" else codex_detail
     for line in reversed(lines):
         try:
-            parse(json.loads(line), out)
+            parse(json.loads(line), out, side) if side else parse(json.loads(line), out)
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
         if all(out.get(k) for k in ("prompt", "reply", "tool")):
             break
     return out
+
+
+# ── shared by the dashboard and the server ──────────────────────────────────
+def press(r, key):
+    """Press enter or escape in an agent's pane. For an agent that waits on a question this is the
+    answer: enter takes the highlighted "Yes", escape cancels. True when the pane took the key."""
+    ok = send(r["target"], key=key)
+    if ok and r["state"] == "needs" and r["log"]:
+        state = config.STATE / f"{r['log'].stem}.json"  # no hook fires on an answer: record it ourselves
+        save_json(state, {"state": "working", "ts": time.time()}) if key == "enter" else state.unlink(missing_ok=True)
+    return ok
+
+
+class Watcher:
+    """The agent rows, and the slow readers behind them: multiplexer layout and token logs."""
+
+    def __init__(self, demo=None):
+        self.demo = demo  # None, or a DEMO scenario name
+        cached = load_json(config.CACHE, {})  # "v" bumps when the per-file fields change, forcing a rescan
+        self.tokens = demo_tokens() if demo else cached if cached.get("v") == 2 else {"v": 2}
+        self.status = "demo data" if demo else "scanning…"
+        self.mux, self.procs = {}, {}
+
+    def start(self):
+        if not self.demo:
+            threading.Thread(target=self.loop, daemon=True).start()
+
+    def loop(self):
+        """Background thread: multiplexer layout and token logs change slowly and cost more to read."""
+        cmux_pids = {}
+        while True:
+            self.mux = mux_map(cmux_pids)
+            for prov, (root, feed) in SOURCES.items():
+                files = self.tokens.setdefault(prov, {})
+                paths = list(root.rglob("*.jsonl")) if root.is_dir() else []
+                for i, p in enumerate(paths):
+                    st = files.setdefault(str(p), {"off": 0, "days": {}})
+                    before = st["off"]
+                    scan_file(p, st, feed)
+                    if st["off"] != before:
+                        self.status = f"scanning {prov} {i + 1}/{len(paths)}"
+                        if i % 25 == 0:
+                            save_json(config.CACHE, self.tokens)  # first scan can be GBs: keep progress
+            save_json(config.CACHE, self.tokens)
+            self.status = "live"
+            time.sleep(10)
+
+    def rows(self, names):
+        """names: the comma separated process names from the settings."""
+        names = [n.strip() for n in names.split(",") if n.strip()]
+        return conflicts(demo_agents(self.demo) if self.demo
+                         else find_agents(names, self.procs, self.mux, self.tokens), time.time())
+
+    def detail(self, r, lines=12):
+        """(log details, the last lines on its pane) for one row."""
+        if self.demo:
+            return {**DEMO_DETAIL, "branch": r.get("branch"), **({"prompt": r["prompt"]} if r.get("sub") else {})}, \
+                DEMO_PEEK if r["state"] == "needs" else ""
+        d = read_detail(r["log"], r["name"], side=bool(r.get("sub"))) if r["log"] else {}
+        if r.get("sub"):
+            d["prompt"] = r.get("prompt")  # a subagent gets one prompt, at the start of its log
+        return d, peek(r["target"], lines)

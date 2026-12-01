@@ -1,5 +1,6 @@
 """The Textual app: dashboard, settings dialog and agent detail panel."""
 import os
+import shutil
 import socket
 import threading
 import time
@@ -8,18 +9,21 @@ from datetime import date, datetime, timedelta
 import psutil
 from rich.text import Text
 from textual.app import App
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Input, Label, Static
 
 from . import config
-from .agents import conflicts, find_agents, read_detail
+from .agents import Watcher, press
 from .config import DEFAULTS, HOME, load_json, save_json
-from .demo import DEMO_DETAIL, DEMO_PEEK, demo_agents, demo_system, demo_tokens
+from .demo import demo_system
 from .fmt import STATES, bar, ctx_pct, detail_text, dur, human, spark
-from .mux import jump, mux_map, peek, send
-from .tokens import SOURCES, codex_limits, scan_file, totals
+from .mux import jump, send, spawn
+from .tokens import SOURCES, codex_limits, totals
+
+PHONE = 64  # columns below which the layout is the one for a phone over SSH
 
 LOGO = """\
 ██████╗ ██╗     ███████╗██╗  ██╗ ██████╗ ███╗   ██╗ █████╗ ████████╗ ██████╗ ██████╗
@@ -54,6 +58,9 @@ class Choice(Static, can_focus=True):
     def on_blur(self):
         self.refresh()
 
+    def on_click(self):
+        self.action_step(1)  # a tap steps forward: on a phone there may be no arrow keys
+
     def action_step(self, delta):
         self.index = (self.index + delta) % len(self.options)
         self.refresh()
@@ -72,9 +79,11 @@ class Settings(ModalScreen):
             yield Choice("Theme", sorted(self.app.available_themes), self.app.theme, id="set-theme")
             yield Choice("Logo", [True, False], cfg["logo"], id="set-logo")
             yield Choice("Replies", [False, True], cfg["replies"], id="set-replies")  # lets y, n and r type into panes
+            yield Choice("Phone", [False, True], cfg["phone"], id="set-phone")  # serve the phone page from here
             yield Label("  Agent process names (comma separated)")
             yield Input(cfg["agents"], id="set-agents")
-            yield Label("[dim]↑↓ move · ←→ or enter change · esc close and save[/]")
+            yield Label("[dim]↑↓ move · ←→, enter or tap to change · esc close and save[/]")
+        yield Footer()  # tappable keys: with the phone keyboard hidden they are the only way out
 
     def changed(self, choice):
         self.app.cfg[choice.id.removeprefix("set-")] = choice.value  # ids are prefixed: the dashboard has #logo and #agents
@@ -82,7 +91,9 @@ class Settings(ModalScreen):
 
     def action_close(self):
         self.app.cfg["agents"] = self.query_one("#set-agents", Input).value
-        save_json(config.CONFIG, self.app.cfg)
+        # only the dialog's own keys: the rest of the file may have changed under us (--set)
+        save_json(config.CONFIG, {**load_json(config.CONFIG, {}),
+                                  **{k: self.app.cfg[k] for k in ("refresh", "theme", "logo", "replies", "phone", "agents")}})
         self.dismiss()
 
 
@@ -99,43 +110,92 @@ class Reply(ModalScreen):
             yield Label(Content.from_markup("[b]REPLY TO[/] $where", where=self.where))
             yield Input(id="reply")
             yield Label("[dim]enter send · esc cancel[/]")
+            yield Label("[dim]No keyboard in Termux? Swipe in from the left edge and tap KEYBOARD.[/]")
+        yield Footer()
 
     def on_input_submitted(self, event):
         self.dismiss(event.value)
 
 
+class PairPhone(ModalScreen):
+    """A QR code that opens the phone page and pairs the phone that scans it."""
+    BINDINGS = [("escape", "dismiss", "Close")]
+
+    def __init__(self, url, code, qr):
+        super().__init__()
+        self.url, self.code, self.qr = url, code, qr
+
+    def compose(self):
+        with Vertical(id="pair"):
+            yield Label("[b]PAIR YOUR PHONE[/]")
+            yield Static(self.qr, markup=False, id="qr")
+            yield Label(Content.from_markup("Scan with the phone's camera (Tailscale on), or open\n$url and enter "
+                                            "[b]$code[/].\nWorks once, for 10 minutes. The phone can then answer, "
+                                            "prompt and start agents.", url=self.url, code=f"{self.code[:3]} {self.code[3:]}"))
+        yield Footer()
+
+
+class NewAgent(ModalScreen):
+    """Agent, folder and first prompt for a new agent. Dismisses with (folder, agent, prompt), or None."""
+    BINDINGS = [("escape", "dismiss", "Cancel")]
+
+    def __init__(self, folder, agents):
+        super().__init__()
+        self.folder, self.agents = folder, agents
+
+    def compose(self):
+        with Vertical(id="dialog"):
+            yield Label("[b]NEW AGENT[/]  [dim]opens in a new cmux tab or tmux window[/]")
+            yield Choice("Agent", self.agents, self.agents[0], id="new-agent")
+            yield Label("  Folder")
+            yield Input(self.folder, id="new-folder")
+            yield Label("  First prompt [dim](optional)[/]")
+            yield Input(id="new-prompt")
+            yield Label("[dim]enter start · esc cancel[/]")
+        yield Footer()
+
+    def on_mount(self):
+        self.query_one("#new-prompt", Input).focus()  # the folder defaults to the selected agent's: most often only the prompt is typed
+
+    def changed(self, choice):
+        pass  # Choice reports each step; nothing to preview here
+
+    def on_input_submitted(self, event):
+        if event.input.id == "new-folder":
+            return self.query_one("#new-prompt", Input).focus()
+        self.dismiss((self.query_one("#new-folder", Input).value, self.query_one(Choice).value, event.value))
+
+
 class Detail(ModalScreen):
-    """Everything we know about one agent. Follows the agent by pid while open."""
-    BINDINGS = [("escape", "close", "Close"), ("enter", "close", "Close"), ("g", "jump", "Go to pane"),
+    """Everything we know about one agent or subagent. Follows it by row id while open."""
+    BINDINGS = [("escape", "close", "Close"), Binding("enter", "close", "Close", show=False), ("g", "jump", "Go to pane"),
                 ("y", "answer(True)", "Approve"), ("n", "answer(False)", "Deny"), ("r", "reply", "Reply")]
 
-    def __init__(self, pid):
+    def __init__(self, row_id):
         super().__init__()
-        self.pid = pid
+        self.row_id = row_id
 
     def compose(self):
         with VerticalScroll(id="detail"):
             yield Static(id="detail-body")
+        yield Footer()
 
     def on_mount(self):
         self.show()
         self.set_interval(2, self.show)
 
     def row(self):
-        return next((r for r in self.app.rows if r["pid"] == self.pid), None)
+        return next((r for r in self.app.rows if r["id"] == self.row_id), None)
 
     def show(self):
         r = self.row()
         if not r:
             return self.query_one("#detail-body", Static).update("[dim]This agent has exited. esc to close.[/]")
-        if self.app.demo:
-            d = {**DEMO_DETAIL, "branch": r.get("branch")}
-        else:
-            d = read_detail(r["log"], r["name"]) if r["log"] else {}
-        self.query_one("#detail").border_title = Content(f"{r['name']} · {os.path.basename(r['cwd']) or r['cwd']}")
         # shortcut: reads the pane on the UI thread every 2s while open (a few ms in tmux); move it
         # to a worker if a multiplexer turns out slow
-        screen = (DEMO_PEEK if r["state"] == "needs" else "") if self.app.demo else peek(r["target"])
+        d, screen = self.app.watch.detail(r)
+        name = f"{r['name']} › {r['sub']}" if r.get("sub") else r["name"]
+        self.query_one("#detail").border_title = Content(f"{name} · {os.path.basename(r['cwd']) or r['cwd']}")
         self.query_one("#detail-body", Static).update(detail_text(r, d, screen, self.app.cfg["replies"]))
 
     def action_jump(self):
@@ -162,10 +222,7 @@ class Detail(ModalScreen):
             return
         if r["state"] != "needs":  # only known exactly with the Claude Code hooks installed
             return self.notify("This agent is not waiting on a question.", severity="warning")
-        # enter takes the highlighted "Yes"; escape cancels the dialog
-        if self.sent(r, send(r["target"], key="enter" if yes else "escape"), "Approved" if yes else "Denied") and r["log"]:
-            state = config.STATE / f"{r['log'].stem}.json"  # no hook fires on an answer: record it ourselves
-            save_json(state, {"state": "working", "ts": time.time()}) if yes else state.unlink(missing_ok=True)
+        self.sent(r, press(r, "enter" if yes else "escape"), "Approved" if yes else "Denied")
 
     def action_reply(self):
         r = self.sendable()
@@ -177,9 +234,19 @@ class Detail(ModalScreen):
         self.dismiss()
 
 
+class Agents(DataTable):
+    """The agent table, where one tap on a row opens it: the table's own rule (tap to move the cursor,
+    tap again to open) reads as a dead tap on a phone."""
+
+    async def _on_click(self, event):
+        await super()._on_click(event)
+        if event.style.meta.get("row", -1) >= 0:
+            self.app.call_after_refresh(lambda: self.app.open_row(self.cursor_row))
+
+
 class Plexonator(App):
     TITLE = "plexonator"
-    BINDINGS = [("s", "settings", "Settings"), ("g", "jump", "Go to pane"), ("q", "quit", "Quit")]
+    BINDINGS = [("a", "new", "New agent"), ("p", "pair", "Pair phone"), ("s", "settings", "Settings"), ("g", "jump", "Go to pane"), ("q", "quit", "Quit")]
     CSS = """
     #logo { width: 100%; height: auto; content-align: center middle; color: $accent; text-style: bold; }
     #top { height: 10; }
@@ -187,10 +254,13 @@ class Plexonator(App):
     #top.narrow Static { height: 10; }
     #sys, #tok { width: 1fr; height: 100%; border: round $primary; padding: 0 1; border-title-color: $accent; }
     #agents { height: 1fr; border: round $primary; border-title-color: $accent; }
-    Settings, Detail, Reply { align: center middle; }
+    Settings, Detail, Reply, NewAgent, PairPhone { align: center middle; }
+    #pair { width: auto; height: auto; max-width: 96%; border: round $accent; background: $surface; padding: 0 2; }
+    #qr { width: auto; color: $text; }
     #detail { width: 96; max-width: 96%; height: auto; max-height: 92%; border: round $accent;
               border-title-color: $accent; background: $surface; padding: 1 2; }
-    #dialog { width: 64; height: auto; border: round $accent; background: $surface; padding: 1 2; }
+    #top.phone { display: none; }
+    #dialog { width: 64; max-width: 96%; height: auto; border: round $accent; background: $surface; padding: 1 2; }
     #dialog Label { margin-top: 1; }
     Choice { height: 1; margin-top: 1; }
     Choice:focus { background: $boost; color: $accent; }
@@ -201,11 +271,10 @@ class Plexonator(App):
         self.demo = demo  # None, or a DEMO scenario name
         self.main = None  # the dashboard screen, set on mount
         self.cfg = {**DEFAULTS, **load_json(config.CONFIG, {})}
-        cached = load_json(config.CACHE, {})  # "v" bumps when the per-file fields change, forcing a rescan
-        self.tokens = demo_tokens() if demo else cached if cached.get("v") == 2 else {"v": 2}
+        self.watch = Watcher(demo)
+        self.phone = self.phone_url = None  # the phone page's server, and its Tailscale address
         self.rows = []
-        self.scan_status = "demo data" if demo else "scanning…"
-        self.mux, self.procs, self.cpu_hist, self.net_prev = {}, {}, [], None
+        self.cpu_hist, self.net_prev = [], None
         if demo:  # a history to draw from the first frame
             self.cpu_hist = [sum(c := demo_system(demo)["cores"]) / len(c) for _ in range(200)]
 
@@ -214,7 +283,7 @@ class Plexonator(App):
         with Horizontal(id="top"):
             yield Static(id="sys")
             yield Static(id="tok")
-        yield DataTable(id="agents", cursor_type="row", zebra_stripes=True)
+        yield Agents(id="agents", cursor_type="row", zebra_stripes=True)
         yield Footer()
 
     def on_mount(self):
@@ -224,8 +293,7 @@ class Plexonator(App):
         psutil.cpu_percent(None)
         self.timer = None
         self.apply_config()
-        if not self.demo:
-            threading.Thread(target=self.slow_loop, daemon=True).start()
+        self.watch.start()
 
     def apply_config(self):
         if self.cfg["theme"] in self.available_themes:
@@ -234,6 +302,46 @@ class Plexonator(App):
             self.timer.stop()
         self.timer = self.set_interval(self.cfg["refresh"], self.tick)
         self.on_resize()
+        if self.cfg["phone"] != bool(self.phone):
+            self.start_phone() if self.cfg["phone"] else self.stop_phone()
+
+    # ── the phone page, served from the dashboard ──
+    def start_phone(self):
+        from .server import load_remote, make_server, pairing_link, share  # only for those who turn it on
+        port = int(self.cfg["port"])
+        try:
+            self.phone = make_server(port, self.demo, self.watch)
+        except OSError:
+            self.phone = None
+            self.cfg["phone"] = False
+            return self.notify(f"Port {port} is taken: is plexonator --serve or another dashboard serving the phone? "
+                               "Stop it, then turn Phone on again.", severity="error", timeout=15)
+        httpd = self.phone
+        httpd.remote.start()
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+        def setup():  # Tailscale can wait on a click in the browser: never on the UI thread
+            url = share(port, lambda m: self.call_from_thread(self.notify, m, timeout=60))
+            self.phone_url = url
+            if url and self.phone is httpd:
+                self.call_from_thread(self.notify, f"Phone page on: {url}", timeout=8)
+                if not load_remote()["devices"]:
+                    self.call_from_thread(self.push_screen, PairPhone(url, *pairing_link(url)[1:]))
+        threading.Thread(target=setup, daemon=True).start()
+
+    def stop_phone(self):
+        if self.phone:
+            self.phone.remote.running = False
+            threading.Thread(target=self.phone.shutdown, daemon=True).start()  # waits for the serve loop: not here
+            self.phone = self.phone_url = None
+
+    def action_pair(self):
+        if not self.phone:
+            return self.notify("Turn Phone on first: press s.", severity="warning")
+        if not self.phone_url:
+            return self.notify("The phone page is not shared through Tailscale yet; see the messages above.", severity="warning")
+        from .server import pairing_link
+        self.push_screen(PairPhone(self.phone_url, *pairing_link(self.phone_url)[1:]))
 
     def on_resize(self, event=None):
         if not self.main:
@@ -241,14 +349,40 @@ class Plexonator(App):
         size = event.size if event else self.size  # self.size is still the old size during a resize
         self.main.query_one("#logo").display = self.cfg["logo"] and size.width >= 88 and size.height >= 30
         self.main.query_one("#top").set_class(size.width < 124, "narrow")  # side-pane widths: stack the boxes
+        self.main.query_one("#top").set_class(size.width < PHONE, "phone")  # phone widths: the agents get the whole screen
         self.call_after_refresh(self.tick)  # bars are sized from the laid-out panel width
 
     def action_settings(self):
         self.push_screen(Settings(), lambda _: self.apply_config())
 
     def on_data_table_row_selected(self, event):
-        if event.cursor_row < len(self.rows):
-            self.push_screen(Detail(self.rows[event.cursor_row]["pid"]))
+        self.open_row(event.cursor_row)
+
+    def open_row(self, row):
+        if self.screen is self.main and row < len(self.rows):  # a tap can also select: open once
+            self.push_screen(Detail(self.rows[row]["id"]))
+
+    def action_new(self):
+        if not self.cfg["replies"]:
+            return self.notify("Starting agents needs Replies on: press s.", severity="warning")
+        agents = [n.strip() for n in self.cfg["agents"].split(",") if n.strip() and shutil.which(n.strip())]
+        if not agents:
+            return self.notify("None of the agents in the settings is installed.", severity="warning")
+        row = self.main.query_one("#agents", DataTable).cursor_row
+        folder = self.rows[row]["cwd"] if row < len(self.rows) else str(HOME)  # next to the selected agent
+        self.push_screen(NewAgent(folder.replace(str(HOME), "~", 1), agents), self.start_agent)
+
+    def start_agent(self, choice):
+        if not choice:
+            return
+        folder, agent, prompt = choice
+        folder = os.path.realpath(os.path.expanduser(folder.strip()))
+        self.notify(f"Starting {agent} in {folder}…")
+
+        def run():  # cmux waits until the agent is ready: up to a minute, so not on the UI thread
+            ok, message = spawn(folder, agent, " ".join(prompt.split()))
+            self.call_from_thread(self.notify, message, severity="information" if ok else "error")
+        threading.Thread(target=run, daemon=True).start()
 
     def action_jump(self):
         row = self.main.query_one("#agents", DataTable).cursor_row
@@ -261,26 +395,6 @@ class Plexonator(App):
             self.notify("No tmux or cmux pane is known for this agent.", severity="warning")
         elif not jump(r["target"]):
             self.notify(f"Could not focus {r['where']}.", severity="error")
-
-    def slow_loop(self):
-        """Background thread: multiplexer layout and token logs change slowly and cost more to read."""
-        cmux_pids = {}
-        while True:
-            self.mux = mux_map(cmux_pids)
-            for prov, (root, feed) in SOURCES.items():
-                files = self.tokens.setdefault(prov, {})
-                paths = list(root.rglob("*.jsonl")) if root.is_dir() else []
-                for i, p in enumerate(paths):
-                    st = files.setdefault(str(p), {"off": 0, "days": {}})
-                    before = st["off"]
-                    scan_file(p, st, feed)
-                    if st["off"] != before:
-                        self.scan_status = f"scanning {prov} {i + 1}/{len(paths)}"
-                        if i % 25 == 0:
-                            save_json(config.CACHE, self.tokens)  # first scan can be GBs: keep progress
-            save_json(config.CACHE, self.tokens)
-            self.scan_status = "live"
-            time.sleep(10)
 
     # ── rendering ──
     def keep_focus(self):
@@ -330,7 +444,7 @@ class Plexonator(App):
               for k in ("mem", "swap", "disk")),
             f"[b $accent]NET [/] [$success]↓[/] {human(down, 'B/s'):>9}  [$warning]↑[/] {human(up, 'B/s'):>9}"
             f"   [b $accent]LOAD[/] {load[0]:.2f} {load[1]:.2f} {load[2]:.2f}",
-            f"[b $accent]AGNT[/] {len(self.rows)} running · {sum(r['cpu'] for r in self.rows):.0f}% cpu · "
+            f"[b $accent]AGNT[/] {sum(not r.get('sub') for r in self.rows)} running · {sum(r['cpu'] for r in self.rows):.0f}% cpu · "
             f"{human(sum(r['mem'] for r in self.rows), 'B')}",
         ]
         box = self.main.query_one("#sys")
@@ -342,30 +456,29 @@ class Plexonator(App):
         spans = (("today", today.isoformat()), ("7 days", (today - timedelta(days=6)).isoformat()), ("all", ""))
         lines = [f"[dim]{'':15}{'input':>8}{'output':>8}{'cache rd':>9}{'cache wr':>9}{'TOTAL':>8}[/]"]
         for prov in SOURCES:
-            files = self.tokens.get(prov, {})
+            files = self.watch.tokens.get(prov, {})
             for i, (label, since) in enumerate(spans):
                 t = totals(files, since)
                 name = f"[b $accent]{prov.upper():<7}[/]" if i == 0 else " " * 7
                 lines.append(f"{name} [dim]{label:<7}[/]{human(t[0]):>8}{human(t[1]):>8}{human(t[2]):>9}"
                              f"{human(t[3]):>9}[b]{human(sum(t)):>8}[/]")
-        limits = codex_limits(self.tokens.get("codex", {}), time.time())
+        limits = codex_limits(self.watch.tokens.get("codex", {}), time.time())
         if limits:
             lines.append("[b $accent]CODEX  [/] [dim]limits [/]" + "   ".join(
                 f"[dim]{label}[/] {bar(used, 12)} {used:.0f}%" for label, used in limits))
         box = self.main.query_one("#tok")
         box.update("\n".join(lines))
-        box.border_subtitle = self.scan_status
+        box.border_subtitle = self.watch.status
 
     def render_agents(self):
-        names = [n.strip() for n in self.cfg["agents"].split(",") if n.strip()]
-        self.rows = rows = conflicts(demo_agents(self.demo) if self.demo
-                                     else find_agents(names, self.procs, self.mux, self.tokens), time.time())
-        narrow = self.size.width < 124
-        task_w = 20 if narrow else max(16, self.size.width - 117)  # the task column takes the spare width
+        self.rows = rows = self.watch.rows(self.cfg["agents"])
+        phone, narrow = self.size.width < PHONE, self.size.width < 124
+        # the task column takes the spare width
+        task_w = max(12, self.size.width - 27) if phone else 20 if narrow else max(16, self.size.width - 117)
         table = self.main.query_one("#agents", DataTable)
         cursor = table.cursor_row
         table.clear(columns=True)  # columns too: their widths never shrink otherwise
-        table.add_columns(*(("", "AGENT", "PROJECT", "TASK", "STATE", "CTX") if narrow else
+        table.add_columns(*(("", "AGENT", "TASK", "CTX") if phone else ("", "AGENT", "PROJECT", "TASK", "STATE", "CTX") if narrow else
                             ("", "AGENT", "PROJECT", "TASK", "STATE", "CTX", "TOKENS", "CPU", "MEM", "ACTIVE", "WHERE")))
         now = time.time()
         for r in rows:
@@ -375,26 +488,30 @@ class Plexonator(App):
             ctx_style = "" if pct is None else "red" if pct >= 85 else "yellow" if pct >= 60 else "green"
             cells = [
                 Text.assemble((sym, style), ("⚠", "bold yellow")) if any(s for s, _ in r["clash"]) else Text(sym, style=style),
-                Text(r["name"], style="bold"),
-                Text(os.path.basename(cwd)[:14] if narrow else cwd if len(cwd) < 25 else "…" + cwd[-24:]),
+                Text("└ " + r["sub"][:16]) if r.get("sub") else Text(r["name"], style="bold"),
+                Text("" if r.get("sub") else os.path.basename(cwd)[:14] if narrow else cwd if len(cwd) < 25 else "…" + cwd[-24:]),
                 Text(r["title"][:task_w].ljust(task_w)),
                 Text(word, style=style),
             ]
+            if phone:  # no room for project and state: the symbol is the state, the project stands in for a missing task
+                cells = [cells[0], Text("└ " + r["sub"][:8]) if r.get("sub") else cells[1],
+                         Text((r["title"] or os.path.basename(cwd))[:task_w].ljust(task_w))]
             if narrow:
                 cells.append(Text("—" if pct is None else f"{pct:3.0f}%", style=ctx_style, justify="right"))
             else:
                 cells += [
                     Text("—" if pct is None else f"{pct:3.0f}% {human(r['ctx']):>5}", style=ctx_style, justify="right"),
                     Text(human(sum(r["tok"])) if r.get("tok") else "—", justify="right"),
-                    Text(f"{r['cpu']:4.0f}%", justify="right"),
-                    Text(human(r["mem"], "B"), justify="right"),
+                    Text("—" if r.get("sub") else f"{r['cpu']:4.0f}%", justify="right"),  # a subagent has no process of its own
+                    Text("—" if r.get("sub") else human(r["mem"], "B"), justify="right"),
                     Text(dur(now - r["act"]) + " ago" if r["act"] else "—", justify="right"),
                     Text(r["where"]),
                 ]
             table.add_row(*cells)
         table.move_cursor(row=cursor)
-        count = {k: sum(r["state"] == k for r in rows) for k in STATES}
+        subs = sum(bool(r.get("sub")) for r in rows)
+        count = {k: sum(r["state"] == k and not r.get("sub") for r in rows) for k in STATES}
         clashing = sum(any(s for s, _ in r["clash"]) for r in rows)
         table.border_title = (f"AGENTS  {count['needs']} need you · " if count["needs"] else "AGENTS  ") + \
-            f"{count['working']} working / {len(rows)}" + (f" · ⚠ {clashing} editing the same files" if clashing else "")
-        table.border_subtitle = "enter details · g go to pane"
+            f"{count['working']} working / {len(rows) - subs}" + (f" · {subs} subagents" if subs else "") + (f" · ⚠ {clashing} editing the same files" if clashing else "")
+        table.border_subtitle = "enter details · g go to pane · a new agent" + (" · phone on" if self.phone else "")

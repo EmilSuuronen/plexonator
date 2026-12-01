@@ -1,0 +1,443 @@
+"""--serve: a web page and JSON API for watching and answering agents from another device.
+
+It listens on this machine only (127.0.0.1). Other devices reach it through Tailscale
+(`tailscale serve`) or an SSH tunnel, which also do the encryption. Everything but the static
+page needs the token of a paired device, and what a device may do is fixed when it is paired.
+"""
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+from . import config
+from .agents import Watcher, press
+from .config import DEFAULTS, HOME, load_json
+from .fmt import ctx_pct
+from .mux import KEYS, _json, send, spawn
+from .page import ASSETS
+
+LEVELS = ("view", "reply", "launch")  # each level includes the ones before it
+LOCK = threading.Lock()  # one writer of remote.json at a time within the server
+
+
+# ── paired devices ──────────────────────────────────────────────────────────
+def load_remote():
+    return {"devices": {}, **load_json(config.REMOTE, {})}
+
+
+def save_remote(data):
+    """Like save_json, but never readable by other users: the file guards the pairing code."""
+    config.REMOTE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = config.REMOTE.with_suffix(f".{os.getpid()}.tmp")
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump(data, f, indent=1)
+    tmp.replace(config.REMOTE)
+
+
+def digest(secret):
+    return hashlib.sha256(str(secret).encode()).hexdigest()
+
+
+def clean(text):
+    """Text from a device, without control characters: it may be typed into a terminal."""
+    return re.sub(r"[\x00-\x1f\x7f]", " ", str(text))
+
+
+def new_pairing(level):
+    """A six-digit code that pairs one device at `level`. It replaces any earlier code."""
+    code = "".join(secrets.choice("0123456789") for _ in range(6))
+    with LOCK:
+        save_remote({**load_remote(), "pair": {"hash": digest(code), "expires": time.time() + 600, "tries": 0, "level": level}})
+    return code
+
+
+def pair(code, name):
+    """Trade a pairing code for a device token, or None. A code works once, for ten minutes,
+    and is dropped after five wrong tries."""
+    with LOCK:
+        data = load_remote()
+        pending = data.get("pair")
+        if not pending or time.time() > pending["expires"]:
+            return None
+        if not hmac.compare_digest(pending["hash"], digest(re.sub(r"\D", "", str(code)))):
+            pending["tries"] += 1
+            if pending["tries"] >= 5:
+                del data["pair"]
+            save_remote(data)
+            return None
+        token = secrets.token_urlsafe(32)
+        name = base = " ".join(clean(name or "").split())[:40] or "device"
+        n = 1
+        while name in data["devices"]:
+            n += 1
+            name = f"{base} {n}"
+        data["devices"][name] = {"hash": digest(token), "level": pending["level"], "added": time.time()}  # the token itself is not kept
+        del data["pair"]
+        save_remote(data)
+        return token
+
+
+def device(token):
+    """(name, level) of the paired device that holds this token, or None."""
+    if not token:
+        return None
+    return next(((name, d["level"]) for name, d in load_remote()["devices"].items()
+                 if hmac.compare_digest(d["hash"], digest(token)) and d.get("level") in LEVELS), None)
+
+
+def unpair(name):
+    with LOCK:
+        data = load_remote()
+        found = data["devices"].pop(name, None) is not None
+        save_remote(data)
+    return found
+
+
+# ── what the page gets, and what it may do ──────────────────────────────────
+def public(r):
+    """One agent row as the page sees it."""
+    hook = (r.get("hook") or {}) if r["state"] == "needs" else {}
+    pct, tok = ctx_pct(r), r.get("tok")
+    return {"id": str(r["id"]), "name": r["name"], "sub": r.get("sub"), "state": r["state"], "title": r["title"],
+            "project": os.path.basename(r["cwd"]) or r["cwd"], "folder": r["cwd"].replace(str(HOME), "~", 1),
+            "where": r["where"], "model": r.get("model"), "ctx": None if pct is None else round(pct),
+            "tokens": sum(tok) if tok else None, "active": r["act"], "started": r["started"],
+            "message": hook.get("message"), "asked": hook.get("ts"),
+            "clash": [text for severe, text in r["clash"] if severe],
+            "shared": [text for severe, text in r["clash"] if not severe],
+            # a subagent shares its session's pane, and zellij panes cannot be typed into
+            "control": bool(r.get("target")) and not r.get("sub") and r["target"][0] != "zellij"}
+
+
+def installed(cfg):
+    return [n.strip() for n in str(cfg["agents"]).split(",") if n.strip() and shutil.which(n.strip())]
+
+
+def folder_path(path):
+    """An existing folder as a full path, or None. Any folder the computer's user can open is allowed:
+    a device that may launch is trusted with that, as the person sitting at the computer would be."""
+    path = os.path.realpath(os.path.expanduser(str(path or "")))
+    return path if path.startswith("/") and os.path.isdir(path) else None
+
+
+def push(url, text):
+    """Post one line to the notification address from the settings (ntfy and the like)."""
+    if not url.startswith(("https://", "http://")):
+        return
+    try:
+        request = urllib.request.Request(url, data=text.encode(), headers={"Title": "plexonator", "User-Agent": "plexonator"})
+        urllib.request.urlopen(request, timeout=5).close()
+    except (OSError, ValueError):
+        pass
+
+
+def address():
+    """Where other devices find the page once `tailscale serve` runs, or None without Tailscale."""
+    name = str(((_json("tailscale", "status", "--json") or {}).get("Self") or {}).get("DNSName") or "").rstrip(".")
+    return f"https://{name}" if name else None
+
+
+class Remote:
+    """The server's view of the agents, refreshed in the background, and the actions on them."""
+
+    def __init__(self, demo=None, watch=None):
+        """watch: the dashboard's Watcher when the dashboard serves the page, so logs are read once."""
+        self.own = watch is None
+        self.watch, self.rows, self.cfg = watch or Watcher(demo), [], dict(DEFAULTS)
+        self.running = True
+
+    def start(self):
+        if self.own:
+            self.watch.start()
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def refresh(self, before=None):
+        """Read the agents again. Returns their states; `before` is the last call's, for notifications."""
+        self.cfg = cfg = {**DEFAULTS, **load_json(config.CONFIG, {})}  # read again: --set applies without a restart
+        self.rows = rows = self.watch.rows(str(cfg["agents"]))
+        states = {r["id"]: r["state"] for r in rows if not r.get("sub")}
+        for r in rows:
+            changed = before is not None and before.get(r["id"]) != r["state"] and r["id"] in states
+            if changed and r["state"] in ("needs", "done") and cfg["notify_url"]:
+                # the project name only: this line leaves the machine
+                word = "needs you" if r["state"] == "needs" else "is done"
+                push(str(cfg["notify_url"]), f"{r['name']} {word} in {os.path.basename(r['cwd']) or r['cwd']}")
+        return states
+
+    def loop(self):
+        states = None
+        while self.running:
+            try:
+                states = self.refresh(states)
+            except Exception:
+                pass  # one bad read must not stop the server; the next one is two seconds away
+            time.sleep(2)
+
+    def launch_options(self):
+        """Agents that can be started, and folders to offer first: the settings' and wherever one runs now."""
+        listed = {os.path.expanduser(f.strip()) for f in str(self.cfg["folders"]).split(",") if f.strip()}
+        return {"agents": installed(self.cfg), "home": str(HOME),
+                "recent": sorted(f for f in listed | {r["cwd"] for r in self.rows if not r.get("sub")} if os.path.isdir(f))}
+
+    def audit(self, who, action, what, ok):
+        try:
+            config.CACHE.parent.mkdir(parents=True, exist_ok=True)
+            with open(config.CACHE.parent / "remote.log", "a") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{who}\t{action}\t{what}\t{'ok' if ok else 'failed'}\n")
+        except OSError:
+            pass
+
+    def handle(self, method, parts, body, who, level):
+        """One API call from a paired device. Returns (HTTP status, JSON reply)."""
+        def allowed(need):
+            return LEVELS.index(level) >= LEVELS.index(need)
+        refuse = 403, {"error": f"This device may only {level}. Pair it again for more: plexonator --pair=reply"}
+        if method == "GET" and parts == ["agents"]:
+            return 200, {"host": socket.gethostname(), "device": who, "level": level, "agents": [public(r) for r in self.rows],
+                         "launch": self.launch_options() if allowed("launch") else None}
+        if parts == ["unpair"] and method == "POST":
+            return 200, {"ok": unpair(who)}
+        if parts == ["launch"] and method == "POST":
+            if not allowed("launch"):
+                return refuse[0], {"error": refuse[1]["error"].replace("=reply", "=launch")}
+            folder, agent = folder_path(body.get("folder")), body.get("agent")
+            if agent not in installed(self.cfg):  # only agents from the settings: never an arbitrary command
+                return 400, {"error": "That agent is not in this computer's settings."}
+            if not folder:
+                return 400, {"error": "That folder does not exist."}
+            ok, message = spawn(folder, agent, clean(body.get("prompt") or "").strip()[:4000])
+            self.audit(who, "launch", f"{agent} in {folder}", ok)
+            return (200, {"ok": True, "message": message}) if ok else (502, {"error": message})
+        if parts == ["folders"] and method == "POST":  # the folder browser of the start page
+            if not allowed("launch"):
+                return refuse[0], {"error": refuse[1]["error"].replace("=reply", "=launch")}
+            folder = folder_path(body.get("path") or str(HOME))
+            if not folder:
+                return 404, {"error": "That folder does not exist."}
+            try:
+                dirs = sorted((e.name for e in os.scandir(folder) if e.is_dir() and not e.name.startswith(".")), key=str.lower)
+            except OSError:
+                dirs = []
+            return 200, {"path": folder, "parent": os.path.dirname(folder) if folder != "/" else None, "dirs": dirs[:500]}
+        r = next((r for r in self.rows if str(r["id"]) == parts[1]), None) if len(parts) > 1 and parts[0] == "agents" else None
+        if not r:
+            return 404, {"error": "That agent is gone." if parts[:1] == ["agents"] else "Not found."}
+        if method == "GET" and len(parts) == 2:
+            d, screen = self.watch.detail(r, 40)
+            return 200, {**public(r), "branch": d.get("branch"), "screen": screen,
+                         **{k: str(d.get(k) or "")[:limit] for k, limit in (("prompt", 2000), ("tool", 400), ("reply", 4000))}}
+        if method == "POST" and len(parts) == 3 and parts[2] in ("key", "reply"):
+            if not allowed("reply"):
+                return refuse
+            if not public(r)["control"]:
+                return 409, {"error": "plexonator cannot type into this agent's pane."}
+            if parts[2] == "key":
+                key = body.get("key")
+                if key not in KEYS:
+                    return 400, {"error": "Unknown key."}
+                # the key answers a question: it must be the question this device was shown
+                if r["state"] == "needs" and body.get("asked") != (r.get("hook") or {}).get("ts"):
+                    return 409, {"error": "The agent is asking something new. Read it, then answer."}
+                ok = press(r, key)
+            else:
+                # shortcut: one line only, a newline would send the text early; paste it as a block if needed
+                text = clean(body.get("text") or "").strip()[:4000]
+                if not text:
+                    return 400, {"error": "Nothing to send."}
+                ok = send(r["target"], text, "enter")
+            self.audit(who, parts[2] if parts[2] == "reply" else key, f"{r['name']} {r['pid']} {r['where']}", ok)
+            return (200, {"ok": True}) if ok else (502, {"error": f"Could not type into {r['where']}."})
+        return 404, {"error": "Not found."}
+
+
+# ── HTTP ────────────────────────────────────────────────────────────────────
+# The page loads nothing from elsewhere and runs no inline script, so text from an agent's log
+# can never become code even if the page's own escaping had a hole.
+HEADERS = {"Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                                      "img-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; "
+                                      "form-action 'none'; frame-ancestors 'none'",
+           "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 30  # a stalled connection gives its thread back
+    server_version, sys_version = "plexonator", ""
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self, status, body, ctype="application/json", cookie=None):
+        data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        self.send_response(status)
+        for key, value in {**HEADERS, "Content-Type": ctype, "Content-Length": str(len(data))}.items():
+            self.send_header(key, value)
+        if cookie is not None:
+            secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+            self.send_header("Set-Cookie", f"plexonator={cookie}; Path=/; Max-Age={31536000 if cookie else 0}; "
+                                           f"HttpOnly; SameSite=Strict{secure}")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def same_origin(self):
+        """A browser names the page a POST comes from. Refuse pages other than our own."""
+        origin = self.headers.get("Origin")
+        return not origin or urlsplit(origin).netloc in (self.headers.get("Host"), self.headers.get("X-Forwarded-Host"))
+
+    def route(self, method):
+        try:
+            path = self.path.split("?")[0]
+            if method == "GET" and path in ASSETS:
+                return self.answer(200, ASSETS[path][1], ASSETS[path][0])
+            if not path.startswith("/api/"):
+                return self.answer(404, {"error": "Not found."})
+            body = {}
+            if method == "POST":
+                if not self.same_origin():
+                    return self.answer(403, {"error": "Cross-site request refused."})
+                size = int(self.headers.get("Content-Length") or 0)
+                if size > 65536:
+                    return self.answer(413, {"error": "Too large."})
+                body = json.loads(self.rfile.read(size) or b"{}")
+                if not isinstance(body, dict):
+                    return self.answer(400, {"error": "Expected a JSON object."})
+            if path == "/api/pair" and method == "POST":
+                token = pair(body.get("code"), body.get("name"))
+                if not token:
+                    time.sleep(1)  # slows guessing further
+                    return self.answer(403, {"error": "That code is wrong or has expired. Run plexonator --pair for a new one."})
+                return self.answer(200, {"ok": True}, cookie=token)
+            cookie = SimpleCookie(self.headers.get("Cookie") or "").get("plexonator")
+            who = device(cookie.value if cookie else None)
+            if not who:
+                return self.answer(401, {"error": "This device is not paired."})
+            status, out = self.server.remote.handle(method, path.split("/")[2:], body, *who)
+            self.answer(status, out, cookie="" if path == "/api/unpair" else None)
+        except ValueError:
+            self.answer(400, {"error": "Bad request."})
+        except Exception:
+            self.answer(500, {"error": "Something went wrong on this computer."})
+
+    def do_GET(self):
+        self.route("GET")
+
+    def do_POST(self):
+        self.route("POST")
+
+
+def make_server(port, demo=None, watch=None):
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)  # this machine only, never the network
+    httpd.daemon_threads = True
+    httpd.remote = Remote(demo, watch)
+    return httpd
+
+
+def share(port, say=print):
+    """Make the page reachable from this person's own devices with `tailscale serve`, once.
+    Returns the https address, or None (with the reason told through `say`) when Tailscale cannot do it yet."""
+    if not shutil.which("tailscale"):
+        say("Tailscale is not installed, so only this computer can open the page. Install it once with:\n"
+            "    curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up")
+        return None
+    url = address()
+    if not url:
+        say("Tailscale is not signed in. Run once: sudo tailscale up")
+        return None
+    status = json.dumps(_json("tailscale", "serve", "status", "--json") or {})
+    if f"127.0.0.1:{port}" not in status and f"localhost:{port}" not in status:
+        try:
+            # the first time Tailscale names a page where sharing is allowed, then waits until it is
+            proc = subprocess.Popen(["tailscale", "serve", "--bg", str(port)], stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True)
+            for line in proc.stdout:
+                link = re.search(r"https://login\.tailscale\.com/\S+", line)
+                if link:
+                    say(f"Tailscale asks once to allow sharing the page. Open this link, click Enable, "
+                        f"and plexonator carries on by itself:\n    {link[0]}")
+            ok = proc.wait() == 0
+        except KeyboardInterrupt:
+            ok = False
+        if not ok:
+            say("Tailscale did not share the page. If it said access denied, allow it once with:\n"
+                "    sudo tailscale set --operator=$USER\nthen start plexonator again.")
+            return None
+    return url
+
+
+def pairing_link(url, level="launch"):
+    """(link that pairs the phone that opens it, the code, the QR code as text or "")."""
+    code = new_pairing(level)
+    link = f"{url}/#pair={code}"  # after the #: the browser keeps it, no server or proxy log ever sees it
+    try:
+        import io
+        import segno
+        buf = io.StringIO()
+        segno.make(link, error="l").terminal(out=buf, compact=True)
+        qr = buf.getvalue()
+    except ImportError:
+        qr = ""
+    return link, code, qr
+
+
+def show_pairing(url, level="launch"):
+    """A QR code that opens the page and pairs the phone that scans it, and the same as text."""
+    _, code, qr = pairing_link(url, level)
+    print(qr, end="")
+    print(f"Scan this with your phone's camera, or open {url} and enter {code[:3]} {code[3:]}.")
+    print("It pairs one device, works once, for 10 minutes. Another one: plexonator --pair")
+
+
+def serve(demo=None):
+    port = int({**DEFAULTS, **load_json(config.CONFIG, {})}["port"])
+    try:
+        httpd = make_server(port, demo)
+    except OSError as e:
+        sys.exit(f"Cannot listen on port {port}: {e}. Is plexonator --serve already running? "
+                 f"Another port: plexonator --set port=7434")
+    sys.stdout.reconfigure(line_buffering=True)  # under nohup or a service the lines below must not sit in a buffer
+    httpd.remote.start()
+    url = share(port)
+    count = len(load_remote()["devices"])
+    if url and not count:
+        show_pairing(url)
+    elif url:
+        print(f"Your devices open {url}   ({count} paired; add one with plexonator --pair)")
+    else:
+        print(f"For now the page is on this computer only: http://127.0.0.1:{port}")
+    print("Leave this running. Ctrl+C stops it.", flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print()
+
+
+def pair_command(level):
+    if level not in LEVELS:
+        sys.exit(f"unknown level: {level} (choose from {', '.join(LEVELS)})")
+    can = {"view": "see your agents", "reply": "see your agents, answer their questions and type replies",
+           "launch": "see, answer and reply to your agents, and start new ones"}[level]
+    url = address()
+    if url:
+        show_pairing(url, level)
+    else:
+        code = new_pairing(level)
+        print(f"Pairing code: {code[:3]} {code[3:]}   (works once, for 10 minutes). Enter it on the plexonator page.")
+    print(f"The device will be able to {can}. Other levels: --pair=view, --pair=reply, --pair=launch")
+
+
+def devices_command():
+    devices = load_remote()["devices"]
+    for name, d in devices.items():
+        print(f"{name:<30} {d['level']:<7} paired {time.strftime('%Y-%m-%d', time.localtime(d['added']))}")
+    print("Remove one with: plexonator --unpair NAME" if devices else "No devices are paired. Pair one with: plexonator --pair")
