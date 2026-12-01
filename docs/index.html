@@ -84,6 +84,16 @@
   .mini .term { font-size: .72rem; }
   .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 1.5rem; }
 
+  .phones { display: grid; grid-template-columns: repeat(3, minmax(0, 15rem)); gap: 2rem; margin-bottom: 2.2rem; }
+  .phones figure { text-align: center; }
+  .phones img { display: block; width: 100%; height: auto; border-radius: 1.4rem; border: 1px solid var(--line);
+                box-shadow: 0 0 0 .45rem #0e0e14, 0 0 0 calc(.45rem + 1px) var(--line), 0 18px 40px #0008; }
+  .phones figcaption { margin-top: 1.1rem; }
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem 3rem; align-items: start; }
+  .split h3 { margin: 0 0 .8rem; font-size: 1.05rem; color: var(--bright); }
+  .split ul { margin: 0; padding: 0; list-style: none; display: grid; gap: .45rem; }
+  .split ul li::before { content: "› "; color: var(--accent); }
+
   ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 0; display: grid; gap: 1.2rem; }
   ol.steps li { counter-increment: s; }
   ol.steps li > span::before { content: counter(s) ". "; color: var(--accent); }
@@ -101,6 +111,9 @@
     .mini { grid-template: "side" "m1" "m2" / minmax(0, 1fr); }
     .mini .m3, .mini .m4 { display: none; }
     .cmd { align-items: flex-start; }
+    .phones { grid-template-columns: repeat(3, 72%); overflow-x: auto; scroll-snap-type: x mandatory; padding: .6rem .6rem 1rem; }
+    .phones figure { scroll-snap-align: center; }
+    .split { grid-template-columns: minmax(0, 1fr); }
     .bar { gap: 1.2ch; } .bar nav { gap: 1.2ch; } .brand { display: none; }
   }
 </style>
@@ -162,13 +175,14 @@
         <div class="cmd"><code id="c3">set-hook -g session-created 'split-window -h -l 40% ~/.local/bin/plexonator'</code><button type="button" class="copy" data-copy="c3">copy</button></div></li>
       <li><span>Optional: exact "needs you" status for Claude Code. This adds a small hook to <span class="w">~/.claude/settings.json</span> and keeps a backup; <span class="w">--uninstall-hooks</span> removes it.</span>
         <div class="cmd"><span class="g">$</span><code id="c4">plexonator --install-hooks</code><button type="button" class="copy" data-copy="c4">copy</button></div></li>
+      <li><span>Optional: your agents on your phone. <a href="#phone">Three steps below</a>.</span></li>
     </ol>
-    <p class="note">Keys: <span class="w">enter</span> agent details, <span class="w">g</span> go to pane, <span class="w">s</span> settings, <span class="w">q</span> quit.</p>
+    <p class="note">Keys: <span class="w">enter</span> agent details, <span class="w">g</span> go to pane, <span class="w">s</span> settings, <span class="w">p</span> pair a phone, <span class="w">q</span> quit. Update later with <span class="w">plexonator --update</span>.</p>
   </section>
 
   <section id="what">
     <h2>What it shows</h2>
-    <p class="sub">It only reads, unless you turn on replies: process information, the session logs your agents already write, and the screen of a pane you open. Nothing is sent anywhere.</p>
+    <p class="sub">It only reads, unless you turn on replies: process information, the session logs your agents already write, and the screen of a pane you open. Nothing is sent anywhere; the phone page stays inside your own Tailscale network.</p>
     <div class="win features">
       <div class="pane"><header><b>0</b> needs you</header><div class="text">
         <h3>Who is waiting for you</h3>
@@ -205,6 +219,41 @@
       <img class="shot" src="shots/detail.svg" width="1830" height="830" loading="lazy"
            alt="The agent detail panel: state needs you with the permission message, task, model, branch, pane, folder, a context bar at 71 percent, session tokens, and the last prompt, last tool call and last reply.">
     </div></div>
+  </section>
+
+  <section id="phone">
+    <h2>Your agents on any device</h2>
+    <p class="sub">Away from the desk? Your phone, tablet or another laptop gets a chat with every agent on your computer. Read what it did, tell it what to do next, approve what it asks, and start new agents in any folder. It travels over <a href="https://tailscale.com">Tailscale</a>, a private network between your own devices, never the open internet.</p>
+    <div class="phones">
+      <figure><img src="shots/phone-list.png" width="720" height="1440" loading="lazy"
+        alt="The phone page: a list of nine agents with status dots. One is marked as needing you, with its question, and a New agent button floats at the bottom.">
+        <figcaption>Every agent, the ones that need you first</figcaption></figure>
+      <figure><img src="shots/phone-chat.png" width="720" height="1440" loading="lazy"
+        alt="A chat with one agent: the prompts, its replies and folded tool calls, a red card asking for permission with Approve and Deny buttons, and a message box.">
+        <figcaption>Chat with it, approve or deny</figcaption></figure>
+      <figure><img src="shots/phone-pane.png" width="720" height="1440" loading="lazy"
+        alt="The agent's live terminal on the phone, showing its permission question, with its folder, model, branch and context below.">
+        <figcaption>Its live terminal, a tap away</figcaption></figure>
+    </div>
+    <div class="split">
+      <div>
+        <h3>Set it up once</h3>
+        <ol class="steps">
+          <li><span>Install <a href="https://tailscale.com/download">Tailscale</a> on your computer and your phone, signed in to the same account. On WSL, install it inside WSL.</span></li>
+          <li><span>In plexonator press <span class="w">s</span> and turn <span class="w">Phone</span> on. It stays on.</span></li>
+          <li><span>Scan the QR code with your phone's camera. In the browser menu, pick <span class="w">Add to Home screen</span>.</span></li>
+        </ol>
+      </div>
+      <div>
+        <h3>Kept safe</h3>
+        <ul>
+          <li>Only devices you pair get in, one QR code each.</li>
+          <li>Choose per device: watch, reply, or start agents.</li>
+          <li>It listens on your Tailscale address only, not your Wi-Fi.</li>
+          <li>Every reply is written to a log on your computer.</li>
+        </ul>
+      </div>
+    </div>
   </section>
 
   <section id="themes">
@@ -271,8 +320,9 @@
     <a href="#install">1:install</a>
     <a href="#what">2:what</a>
     <a href="#detail">3:detail</a>
-    <a href="#themes">4:themes</a>
-    <a href="#layouts">5:layouts</a>
+    <a href="#phone">4:phone</a>
+    <a href="#themes">5:themes</a>
+    <a href="#layouts">6:layouts</a>
   </nav>
   <a class="gh" href="https://github.com/EmilSuuronen/plexonator">github ↗</a>
 </div>
