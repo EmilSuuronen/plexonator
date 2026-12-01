@@ -45,6 +45,20 @@ DEMO_DETAIL = {
 }
 
 
+DEMO_PEEK = """\
+● Three call sites still used legacy.get(); two are updated. The last one is the staging
+  migration, which rewrites rows in place.
+
+ Bash command
+
+   npm run migrate:sessions -- --env staging
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for npm run migrate commands in ~/code/orbital-api
+   3. No, and tell Claude what to do differently (esc)"""
+
+
 def demo_agents(scenario):
     now, rows = time.time(), []
     for i, (name, cwd, title, where, cpu, mem, up, idle, state, ctx, tok, model, branch) in enumerate(DEMO[scenario]):
@@ -53,7 +67,8 @@ def demo_agents(scenario):
                      "mem": mem * 1e6, "cwd": cwd, "started": now - up * 60, "act": now - idle - 2,
                      "state": state, "where": where, "title": title, "target": None, "log": None, "hook": hook,
                      "model": model, "ctx": ctx, "win": 258_000 if name == "codex" else 200_000,
-                     "tok": tok and [int(tok * f) for f in (0.001, 0.02, 0.95, 0.029)], "branch": branch})
+                     "tok": tok and [int(tok * f) for f in (0.001, 0.02, 0.95, 0.029)], "branch": branch, "repo": cwd,
+                     "edits": {cwd + "/src/auth/middleware.ts": now} if cwd.endswith("orbital-api") else None})
     return rows
 
 

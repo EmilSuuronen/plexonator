@@ -59,6 +59,35 @@ def context_window(st):
     return st.get("win") or (1_000_000 if st.get("ctx", 0) > 200_000 or "[1m]" in str(st.get("model")) else 200_000)
 
 
+def checkout(cwd):
+    """The git checkout a folder is in (a worktree is its own), or the folder itself."""
+    p = Path(cwd)
+    return str(next((d for d in (p, *p.parents) if (d / ".git").exists()), p))
+
+
+def conflicts(rows, now, window=3600):
+    """Give every row "clash": [(severe, text)]. Severe: another agent edited the same file within
+    `window` seconds; the text says who and which files. Not severe: the text names an agent in the same checkout."""
+    for r in rows:
+        r["clash"] = []
+
+    def recent(r):
+        return {f for f, ts in (r.get("edits") or {}).items() if now - ts < window}
+    for i, a in enumerate(rows):
+        for b in rows[i + 1:]:
+            # one log for both: they are the two same-folder agents we cannot tell apart, not a conflict
+            files = sorted(recent(a) & recent(b)) if not a.get("log") or a["log"] != b.get("log") else []
+            if files:
+                what = " also edited " + ", ".join(os.path.basename(f) for f in files[:4]) + (" …" if len(files) > 4 else "")
+            elif a.get("repo") and a["repo"] == b.get("repo"):
+                what = ""
+            else:
+                continue
+            for x, y in ((a, b), (b, a)):
+                x["clash"].append((bool(files), f"{y['name']} ({y['where'] or 'pid ' + str(y['pid'])}){what}"))
+    return rows
+
+
 ORDER = {"needs": 0, "working": 1, "done": 2, "idle": 3}
 
 
@@ -92,7 +121,7 @@ def find_agents(names, procs, mux, tokens):
                      "act": act, "state": agent_state(cpu, act, hook, now), "where": pane.get("where", ""),
                      "title": pane.get("title") or st.get("title", ""), "target": pane.get("target"),
                      "log": log, "hook": hook, "model": st.get("model"), "ctx": st.get("ctx"),
-                     "win": context_window(st),
+                     "win": context_window(st), "repo": checkout(cwd), "edits": st.get("edits"),
                      # shortcut: subagent logs are separate files and are not added to their parent session
                      "tok": totals({"": st}) if st else None})
     for pid in set(procs) - set(found):

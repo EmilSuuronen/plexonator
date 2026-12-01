@@ -1,5 +1,8 @@
 """Token totals, read incrementally from the agents' own session logs."""
 import json
+import os
+import re
+import time
 from datetime import datetime
 
 from .config import HOME
@@ -14,6 +17,17 @@ def _add(days, day, v, sign=1):
     cur = days.setdefault(day, [0, 0, 0, 0])
     for i in range(4):
         cur[i] += sign * v[i]
+
+
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+RECENT = 3600  # seconds an edit counts towards a conflict between two agents
+
+
+def _edited(st, path, ts):
+    """Remember a file this session wrote to. Lines older than RECENT are skipped, so old logs add nothing."""
+    when, cutoff = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp(), time.time() - RECENT
+    if path and when > cutoff:
+        st["edits"] = {**{p: t for p, t in st.get("edits", {}).items() if t > cutoff}, str(path): when}
 
 
 def feed_claude(line, st):
@@ -40,6 +54,12 @@ def feed_claude(line, st):
         _add(st["days"], last[1], last[2], -1)
     _add(st["days"], day, v)
     st["last"] = [m.get("id"), day, v]
+    try:
+        for block in m.get("content") or []:
+            if block.get("type") == "tool_use" and block.get("name") in EDIT_TOOLS:
+                _edited(st, block["input"].get("file_path") or block["input"].get("notebook_path"), d["timestamp"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
     if not d.get("isSidechain"):
         st["ctx"], st["model"] = v[0] + v[2] + v[3], m.get("model")  # what the last request carried in
 
@@ -50,6 +70,10 @@ def feed_codex(line, st):
             st["cwd"] = json.loads(line)["payload"]["cwd"]  # lets us match the log to a process
         elif b'"turn_context"' in line:
             st["model"] = json.loads(line)["payload"]["model"]
+        elif b'"apply_patch"' in line:  # shortcut: patches run through a shell command are not seen
+            d = json.loads(line)
+            for path in re.findall(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$", d["payload"]["input"], re.M):
+                _edited(st, os.path.join(st.get("cwd", ""), path), d["timestamp"])
     except (ValueError, KeyError, TypeError):
         pass
     if b'"token_count"' not in line:

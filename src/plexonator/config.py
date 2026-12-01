@@ -24,5 +24,5 @@ def save_json(path, data, indent=None):
     tmp.replace(path)  # atomic: a kill mid-write never leaves a broken file
 
 
-DEFAULTS = {"refresh": 2, "theme": "tokyo-night", "logo": True,
+DEFAULTS = {"refresh": 2, "theme": "tokyo-night", "logo": True, "replies": False,
             "agents": "claude,codex,gemini,aider,opencode,amp"}

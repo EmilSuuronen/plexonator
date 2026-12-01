@@ -14,11 +14,11 @@ from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Input, Label, Static
 
 from . import config
-from .agents import find_agents, read_detail
+from .agents import conflicts, find_agents, read_detail
 from .config import DEFAULTS, HOME, load_json, save_json
-from .demo import DEMO_DETAIL, demo_agents, demo_system, demo_tokens
+from .demo import DEMO_DETAIL, DEMO_PEEK, demo_agents, demo_system, demo_tokens
 from .fmt import STATES, bar, ctx_pct, detail_text, dur, human, spark
-from .mux import jump, mux_map
+from .mux import jump, mux_map, peek, send
 from .tokens import SOURCES, codex_limits, scan_file, totals
 
 LOGO = """\
@@ -71,6 +71,7 @@ class Settings(ModalScreen):
             yield Choice("Refresh", [1, 2, 5, 10], cfg["refresh"], id="set-refresh")
             yield Choice("Theme", sorted(self.app.available_themes), self.app.theme, id="set-theme")
             yield Choice("Logo", [True, False], cfg["logo"], id="set-logo")
+            yield Choice("Replies", [False, True], cfg["replies"], id="set-replies")  # lets y, n and r type into panes
             yield Label("  Agent process names (comma separated)")
             yield Input(cfg["agents"], id="set-agents")
             yield Label("[dim]↑↓ move · ←→ or enter change · esc close and save[/]")
@@ -85,9 +86,28 @@ class Settings(ModalScreen):
         self.dismiss()
 
 
+class Reply(ModalScreen):
+    """One line to type into an agent's pane. Dismisses with the text, or None."""
+    BINDINGS = [("escape", "dismiss", "Cancel")]
+
+    def __init__(self, where):
+        super().__init__()
+        self.where = where
+
+    def compose(self):
+        with Vertical(id="dialog"):
+            yield Label(Content.from_markup("[b]REPLY TO[/] $where", where=self.where))
+            yield Input(id="reply")
+            yield Label("[dim]enter send · esc cancel[/]")
+
+    def on_input_submitted(self, event):
+        self.dismiss(event.value)
+
+
 class Detail(ModalScreen):
     """Everything we know about one agent. Follows the agent by pid while open."""
-    BINDINGS = [("escape", "close", "Close"), ("enter", "close", "Close"), ("g", "jump", "Go to pane")]
+    BINDINGS = [("escape", "close", "Close"), ("enter", "close", "Close"), ("g", "jump", "Go to pane"),
+                ("y", "answer(True)", "Approve"), ("n", "answer(False)", "Deny"), ("r", "reply", "Reply")]
 
     def __init__(self, pid):
         super().__init__()
@@ -113,10 +133,45 @@ class Detail(ModalScreen):
         else:
             d = read_detail(r["log"], r["name"]) if r["log"] else {}
         self.query_one("#detail").border_title = Content(f"{r['name']} · {os.path.basename(r['cwd']) or r['cwd']}")
-        self.query_one("#detail-body", Static).update(detail_text(r, d))
+        # shortcut: reads the pane on the UI thread every 2s while open (a few ms in tmux); move it
+        # to a worker if a multiplexer turns out slow
+        screen = (DEMO_PEEK if r["state"] == "needs" else "") if self.app.demo else peek(r["target"])
+        self.query_one("#detail-body", Static).update(detail_text(r, d, screen, self.app.cfg["replies"]))
 
     def action_jump(self):
         self.app.jump_to(self.row())
+
+    def sendable(self):
+        """The agent's row when we may type into its pane; otherwise says why not."""
+        r = self.row()
+        if not self.app.cfg["replies"]:
+            self.notify("Replies are off. Turn them on in settings: esc, then s.", severity="warning")
+        elif not r or not r.get("target"):
+            self.notify("No pane is known for this agent.", severity="warning")
+        else:
+            return r
+
+    def sent(self, r, ok, done):
+        self.notify(f"{done} in {r['where']}." if ok else f"Could not type into {r['where']}.",
+                    severity="information" if ok else "error")
+        return ok
+
+    def action_answer(self, yes):
+        r = self.sendable()
+        if not r:
+            return
+        if r["state"] != "needs":  # only known exactly with the Claude Code hooks installed
+            return self.notify("This agent is not waiting on a question.", severity="warning")
+        # enter takes the highlighted "Yes"; escape cancels the dialog
+        if self.sent(r, send(r["target"], key="enter" if yes else "escape"), "Approved" if yes else "Denied") and r["log"]:
+            state = config.STATE / f"{r['log'].stem}.json"  # no hook fires on an answer: record it ourselves
+            save_json(state, {"state": "working", "ts": time.time()}) if yes else state.unlink(missing_ok=True)
+
+    def action_reply(self):
+        r = self.sendable()
+        if r:
+            self.app.push_screen(Reply(f"{r['name']} · {r['where']}"),
+                                 lambda text: text and self.sent(r, send(r["target"], text, "enter"), "Sent"))
 
     def action_close(self):
         self.dismiss()
@@ -132,7 +187,7 @@ class Plexonator(App):
     #top.narrow Static { height: 10; }
     #sys, #tok { width: 1fr; height: 100%; border: round $primary; padding: 0 1; border-title-color: $accent; }
     #agents { height: 1fr; border: round $primary; border-title-color: $accent; }
-    Settings, Detail { align: center middle; }
+    Settings, Detail, Reply { align: center middle; }
     #detail { width: 96; max-width: 96%; height: auto; max-height: 92%; border: round $accent;
               border-title-color: $accent; background: $surface; padding: 1 2; }
     #dialog { width: 64; height: auto; border: round $accent; background: $surface; padding: 1 2; }
@@ -303,8 +358,8 @@ class Plexonator(App):
 
     def render_agents(self):
         names = [n.strip() for n in self.cfg["agents"].split(",") if n.strip()]
-        self.rows = rows = (demo_agents(self.demo) if self.demo
-                            else find_agents(names, self.procs, self.mux, self.tokens))
+        self.rows = rows = conflicts(demo_agents(self.demo) if self.demo
+                                     else find_agents(names, self.procs, self.mux, self.tokens), time.time())
         narrow = self.size.width < 124
         task_w = 20 if narrow else max(16, self.size.width - 117)  # the task column takes the spare width
         table = self.main.query_one("#agents", DataTable)
@@ -319,7 +374,7 @@ class Plexonator(App):
             pct = ctx_pct(r)
             ctx_style = "" if pct is None else "red" if pct >= 85 else "yellow" if pct >= 60 else "green"
             cells = [
-                Text(sym, style=style),
+                Text.assemble((sym, style), ("⚠", "bold yellow")) if any(s for s, _ in r["clash"]) else Text(sym, style=style),
                 Text(r["name"], style="bold"),
                 Text(os.path.basename(cwd)[:14] if narrow else cwd if len(cwd) < 25 else "…" + cwd[-24:]),
                 Text(r["title"][:task_w].ljust(task_w)),
@@ -339,6 +394,7 @@ class Plexonator(App):
             table.add_row(*cells)
         table.move_cursor(row=cursor)
         count = {k: sum(r["state"] == k for r in rows) for k in STATES}
+        clashing = sum(any(s for s, _ in r["clash"]) for r in rows)
         table.border_title = (f"AGENTS  {count['needs']} need you · " if count["needs"] else "AGENTS  ") + \
-            f"{count['working']} working / {len(rows)}"
+            f"{count['working']} working / {len(rows)}" + (f" · ⚠ {clashing} editing the same files" if clashing else "")
         table.border_subtitle = "enter details · g go to pane"

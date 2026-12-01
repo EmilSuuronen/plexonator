@@ -26,6 +26,11 @@ The installer puts a self-contained build in `~/.local/share/plexonator` and a `
   context-window use, session tokens, CPU, memory and pane.
 - **Agent details.** Press `enter` on an agent: last prompt, last tool call, last reply, model, branch.
 - **Jump to the pane.** Press `g` and your multiplexer focuses the pane that agent runs in.
+- **Live pane.** The details show the last lines on the agent's screen, so you can read its question without leaving.
+- **Answer from the dashboard.** In the details, `y` approves and `n` denies the question an agent is waiting on,
+  and `r` types a reply. Off by default: turn on Replies in the settings.
+- **Conflict warnings.** A `⚠` marks agents that edited the same file within the last hour. The details name the
+  other agent and the files, and list who else works in the same checkout.
 - **Token totals.** Today, 7 days and all time for Claude Code and Codex, plus Codex rate limits.
 - **System panel.** CPU, memory, swap, disk, network, and what your agents add up to.
 - **Themes and settings.** Press `s`; changes apply live and are saved.
@@ -35,6 +40,7 @@ The installer puts a self-contained build in `~/.local/share/plexonator` and a `
 | `↑` `↓` | move between agents |
 | `enter` | agent details |
 | `g` | go to the agent's pane |
+| `y` `n` `r` | in the details: approve, deny, reply (needs Replies on) |
 | `s` | settings |
 | `q` | quit |
 
@@ -61,8 +67,17 @@ In any other startup script, the command to run is the same: `~/.local/bin/plexo
 
 ## How it works, and its limits
 
-plexonator only reads. It looks at running processes and at the session logs your agents already
-write (`~/.claude/projects`, `~/.codex/sessions`). Nothing is sent anywhere.
+plexonator only reads, unless you turn on Replies. It looks at running processes, at the session logs
+your agents already write (`~/.claude/projects`, `~/.codex/sessions`) and at the screen of a pane whose
+details you open. Nothing is sent anywhere.
+
+- With Replies on, `y` presses enter and `n` presses escape in the agent's pane, and `r` types your line
+  and presses enter. `y` and `n` only work while the agent reads "needs you", which needs the Claude Code
+  hooks above. Check the live pane first: enter takes whatever option is highlighted.
+- The live pane and replies work in tmux, WezTerm, kitty and cmux, not in zellij. Only tmux is covered
+  by the selftest; the cmux, WezTerm and kitty replies are untested.
+- Conflict warnings see Claude Code's edit tools and Codex's `apply_patch`, from the moment plexonator
+  first reads a log. Files changed by a shell command, or by a subagent, are not seen.
 
 - Those log formats are undocumented and can change with any agent update.
 - Details, context and tokens exist for Claude Code and Codex. Gemini, aider, opencode and amp are

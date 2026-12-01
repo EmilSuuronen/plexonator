@@ -45,7 +45,7 @@ def ctx_pct(r):
     return 100 * r["ctx"] / r["win"] if r.get("ctx") and r.get("win") else None
 
 
-def detail_text(r, d):
+def detail_text(r, d, screen="", replies=False):
     """The body of the detail panel for one agent row `r` and its log details `d`.
 
     Text from logs goes in as $variables or plain Content, never as markup: escape() is not enough
@@ -54,7 +54,8 @@ def detail_text(r, d):
     now = time.time()
     sym, word, _, colour = STATES[r["state"]]
     message = (r.get("hook") or {}).get("message") if r["state"] == "needs" else None
-    pct, tok = ctx_pct(r), r.get("tok")
+    pct, tok, clash = ctx_pct(r), r.get("tok"), r.get("clash") or []
+    shared = [text for severe, text in clash if not severe]
 
     def field(label, markup, **values):
         return Content.from_markup(f"[b $accent]{label:<8}[/]" + markup, **values)
@@ -65,6 +66,8 @@ def detail_text(r, d):
         field("PANE", "$v   [dim]pid $pid · up $up · active $active[/]", v=r["where"] or "not in a known pane",
               pid=str(r["pid"]), up=dur(now - r["started"]), active=dur(now - r["act"]) + " ago" if r["act"] else "unknown"),
         field("FOLDER", "$v", v=r["cwd"].replace(str(HOME), "~", 1)),
+        *(field("CLASH", "[$error]$v[/]", v=text) for severe, text in clash if severe),
+        *([field("SHARED", "[$warning]checkout with $v[/]", v=", ".join(shared))] if shared else []),
         field("CONTEXT", f"{bar(pct, 30)} {pct:.0f}%  [dim]{human(r['ctx'])} of {human(r['win'])}[/]"
               if pct is not None else "[dim]not available for this agent[/]"),
         field("TOKENS", f"[b]{human(sum(tok))}[/] this session  [dim]in {human(tok[0])} · out {human(tok[1])} · "
@@ -74,7 +77,10 @@ def detail_text(r, d):
         text = " ".join(str(d.get(key) or "").split())
         lines += [Content(""), Content.from_markup(f"[b $accent]{label}[/]"),
                   Content(text[:limit] + ("…" if len(text) > limit else "") if text else "—")]
-    return Content("\n").join(lines + [Content(""), Content.from_markup("[dim]g go to pane · esc close[/]")])
+    if screen:
+        lines += [Content(""), Content.from_markup("[b $accent]LIVE PANE[/]"), *(Content(row[:88]) for row in screen.split("\n"))]
+    keys = "y approve · n deny · r reply · " if replies else ""
+    return Content("\n").join(lines + [Content(""), Content.from_markup(f"[dim]{keys}g go to pane · esc close[/]")])
 
 
 def spark(values):

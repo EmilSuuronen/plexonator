@@ -1,4 +1,4 @@
-"""tmux, cmux, zellij, WezTerm and kitty: which pane a process lives in, and how to focus it."""
+"""tmux, cmux, zellij, WezTerm and kitty: which pane a process lives in, and how to focus, read and type into it."""
 import json
 import os
 import shutil
@@ -15,6 +15,13 @@ def _run(*cmd):
         return r.stdout if r.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         return ""
+
+
+def _ok(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def _json(*cmd):
@@ -95,7 +102,7 @@ def mux_map(cmux_pids):
                 except (ValueError, KeyError, TypeError):
                     continue
             out[cmux_pids[tid]] = {"where": "cmux", "title": t.get("title", ""),
-                                   "sid": extra.get("agent_session_id"), "target": ["cmux", t.get("tab_id")]}
+                                   "sid": extra.get("agent_session_id"), "target": ["cmux", t.get("tab_id"), tid]}
     return out
 
 
@@ -104,13 +111,7 @@ def jump(target):
     kind, *ids = target or [None]
     if not ids or ids[0] in (None, ""):
         return False
-    ident = ids[0]
-
-    def ok(*cmd):
-        try:
-            return subprocess.run(cmd, capture_output=True, timeout=5).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            return False
+    ident, ok = ids[0], _ok
     if kind == "tmux":
         done = ok("tmux", "select-window", "-t", ident) and ok("tmux", "select-pane", "-t", ident)
         ok("tmux", "switch-client", "-t", ident)  # only matters when the pane is in another session
@@ -139,3 +140,48 @@ def jump(target):
         if target_id:
             ok(cmux, scope, target_id, "focus")
     return bool(pane) and ok(cmux, "pane", pane, "focus") and ok(cmux, "tab", ident, "focus")
+
+
+def _pane(target):
+    """(kind, the id its read and write commands take), or (None, None) when there is no pane."""
+    kind, *ids = target or [None]
+    if not ids or ids[0] in (None, ""):
+        return None, None
+    return kind, str(ids[-1] if kind == "cmux" else ids[0])  # cmux: the terminal id, not the tab
+
+
+def peek(target, rows=12):
+    """The last lines on an agent's screen, as plain text. "" when the pane cannot be read."""
+    kind, ident = _pane(target)
+    kitty = ("kitty", "@", "--to", os.environ.get("KITTY_LISTEN_ON", ""))
+    cmd = {"tmux": ("tmux", "capture-pane", "-p", "-t", ident),
+           "wezterm": ("wezterm", "cli", "get-text", "--pane-id", ident),
+           "kitty": (*kitty, "get-text", "--match", f"id:{ident}"),
+           "cmux": (str(HOME / ".cmux" / "bin" / "cmux"), "terminal", ident, "screen", "read")}.get(kind)
+    # shortcut: zellij can only dump the focused pane to a file, so it has no preview; add it when
+    # `zellij action dump-screen` takes a pane id
+    lines = _run(*cmd).rstrip().splitlines() if cmd else []
+    return "\n".join(line.rstrip() for line in lines[-rows:])
+
+
+KEYS = {"enter": "\r", "escape": "\x1b"}
+
+
+def send(target, text="", key=None):
+    """Type `text` into an agent's pane, then press `key` (one of KEYS). True when all of it was accepted."""
+    kind, ident = _pane(target)
+    raw = KEYS.get(key, "")
+    if kind == "tmux":
+        steps = [("tmux", "send-keys", "-t", ident, "-l", "--", text)] if text else []
+        steps += [("tmux", "send-keys", "-t", ident, key.capitalize())] if raw else []
+    elif kind == "wezterm":  # the key goes separately: text that ends in a newline can be taken as a paste
+        steps = [("wezterm", "cli", "send-text", "--pane-id", ident, "--no-paste", "--", part) for part in (text, raw) if part]
+    elif kind == "kitty":  # kitty reads backslash escapes in the text it is given
+        steps = [("kitty", "@", "--to", os.environ.get("KITTY_LISTEN_ON", ""), "send-text", "--match", f"id:{ident}",
+                  "--", part.replace("\\", "\\\\")) for part in (text, raw) if part]
+    elif kind == "cmux":
+        cmux = (str(HOME / ".cmux" / "bin" / "cmux"), "terminal", ident)
+        steps = ([(*cmux, "write", "--text", text)] if text else []) + ([(*cmux, "keys", key)] if raw else [])
+    else:
+        steps = []  # shortcut: zellij types into the focused pane only; add it when write-chars takes a pane id
+    return bool(steps) and all(_ok(*s) for s in steps)
