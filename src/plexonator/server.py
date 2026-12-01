@@ -12,6 +12,7 @@ import re
 import secrets
 import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -148,9 +149,58 @@ def tailscale_ip():
     return next((ip for ip in ips if "." in ip), None)
 
 
+def tailscale_name():
+    """This computer's name on the tailnet, like wsl.tailcf1cf7.ts.net, or ""."""
+    return str(((_json("tailscale", "status", "--json") or {}).get("Self") or {}).get("DNSName") or "").rstrip(".")
+
+
 def address(port):
+    """The page's address for the user's devices: https once Tailscale serves it, else the plain Tailscale one."""
     ip = tailscale_ip()
-    return f"http://{ip}:{port}" if ip else None
+    return (secure_url(port, setup=False) or f"http://{ip}:{port}") if ip else None
+
+
+def secure_url(port, setup=True):
+    """https://<this computer>.<tailnet>.ts.net when `tailscale serve` passes it to 127.0.0.1:port, else None.
+    setup: ask Tailscale to start doing so. It refuses until `sudo tailscale set --operator=$USER` ran once;
+    it never asks for a password here, so a restart never waits on one."""
+    name = tailscale_name()
+    if not name:
+        return None
+    if f"127.0.0.1:{port}" in json.dumps(_json("tailscale", "serve", "status", "--json") or {}):
+        return f"https://{name}"
+    if not setup:
+        return None
+    try:  # without sharing allowed on the tailnet Tailscale waits on a click in a browser: give up instead
+        ok = subprocess.run(["tailscale", "serve", "--bg", f"http://127.0.0.1:{port}"], capture_output=True,
+                            stdin=subprocess.DEVNULL, timeout=15).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        ok = False
+    return f"https://{name}" if ok else None
+
+
+def listen(port, demo=None, watch=None):
+    """The phone page's servers, sharing one Remote: on the Tailscale address, and on 127.0.0.1, where
+    `tailscale serve` brings https. Raises OSError when the port is taken."""
+    ip = tailscale_ip()
+    servers = [make_server(port, demo, watch, ip or "127.0.0.1")]
+    try:
+        if ip:
+            servers.append(make_server(port, demo, watch, "127.0.0.1", servers[0].remote))
+    except OSError:
+        servers[0].server_close()
+        raise
+    servers[0].remote.port = port
+    return servers
+
+
+def serving_elsewhere(port):
+    """True when another plexonator (--serve, or a dashboard) already serves the page on this port."""
+    try:
+        with urllib.request.urlopen(f"http://{tailscale_ip() or '127.0.0.1'}:{port}/manifest.json", timeout=2) as r:
+            return b"plexonator" in r.read()
+    except (OSError, ValueError):
+        return False
 
 
 class Remote:
@@ -161,11 +211,21 @@ class Remote:
         self.own = watch is None
         self.watch, self.rows, self.cfg = watch or Watcher(demo), [], dict(DEFAULTS)
         self.running = True
+        self.port = self.https = None  # set by listen(); https once Tailscale serves the page
+        self.machine = ""  # the name to SSH to over Tailscale
 
     def start(self):
         if self.own:
             self.watch.start()
         threading.Thread(target=self.loop, daemon=True).start()
+        threading.Thread(target=self.secure, daemon=True).start()
+
+    def secure(self):
+        """Keep asking Tailscale for https: it may be allowed later, without a restart."""
+        self.machine = tailscale_name().split(".")[0]
+        while self.running and self.port and not self.https:
+            self.https = secure_url(self.port)
+            time.sleep(0 if self.https else 60)
 
     def refresh(self, before=None):
         """Read the agents again. Returns their states; `before` is the last call's, for notifications."""
@@ -210,7 +270,13 @@ class Remote:
         refuse = 403, {"error": f"This device may only {level}. Pair it again for more: plexonator --pair=reply"}
         if method == "GET" and parts == ["agents"]:
             return 200, {"host": socket.gethostname(), "device": who, "level": level, "agents": [public(r) for r in self.rows],
+                         "app": self.https, "user": os.environ.get("USER") or "you", "machine": self.machine or "your-computer",
                          "launch": self.launch_options() if allowed("launch") else None}
+        if parts == ["handoff"] and method == "POST":  # the plain page sends this device on to the https app
+            if not self.https:
+                return 409, {"error": "The app address is not ready yet."}
+            self.audit(who, "handoff", self.https, True)
+            return 200, {"url": f"{self.https}/#pair={new_pairing(level)}"}
         if parts == ["unpair"] and method == "POST":
             return 200, {"ok": unpair(who)}
         if parts == ["launch"] and method == "POST":
@@ -284,7 +350,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def answer(self, status, body, ctype="application/json", cookie=None):
-        data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        data = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode()
         self.send_response(status)
         for key, value in {**HEADERS, "Content-Type": ctype, "Content-Length": str(len(data))}.items():
             self.send_header(key, value)
@@ -341,10 +407,10 @@ class Handler(BaseHTTPRequestHandler):
         self.route("POST")
 
 
-def make_server(port, demo=None, watch=None, host="127.0.0.1"):
+def make_server(port, demo=None, watch=None, host="127.0.0.1", remote=None):
     httpd = ThreadingHTTPServer((host, port), Handler)  # never 0.0.0.0: not the café Wi-Fi, only Tailscale
     httpd.daemon_threads = True
-    httpd.remote = Remote(demo, watch)
+    httpd.remote = remote or Remote(demo, watch)
     return httpd
 
 
@@ -374,12 +440,15 @@ def show_pairing(url, level="launch"):
 def serve(demo=None):
     port = int({**DEFAULTS, **load_json(config.CONFIG, {})}["port"])
     try:
-        httpd = make_server(port, demo, host=tailscale_ip() or "127.0.0.1")
+        servers = listen(port, demo)
     except OSError as e:
         sys.exit(f"Cannot listen on port {port}: {e}. Is plexonator --serve already running? "
                  f"Another port: plexonator --set port=7434")
     sys.stdout.reconfigure(line_buffering=True)  # under nohup or a service the lines below must not sit in a buffer
-    httpd.remote.start()
+    servers[0].remote.start()
+    for extra in servers[1:]:
+        threading.Thread(target=extra.serve_forever, daemon=True).start()
+    httpd = servers[0]
     url = address(port)
     count = len(load_remote()["devices"])
     if url and not count:

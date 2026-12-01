@@ -352,9 +352,10 @@ async def selftest_phone_page():
     """The Phone setting serves the page from the dashboard and offers a QR code; off frees the port."""
     from . import server
     tmp = Path(tempfile.mkdtemp())
-    real = config.REMOTE, config.CONFIG, server.tailscale_ip
+    real = config.REMOTE, config.CONFIG, server.tailscale_ip, server.secure_url
     config.REMOTE, config.CONFIG = tmp / "remote.json", tmp / "config.json"
-    server.tailscale_ip = lambda: "127.0.0.1"  # never touch the real Tailscale
+    server.tailscale_ip = lambda: "127.0.0.2"  # never touch the real Tailscale; 127.0.0.2 stands in for its address
+    server.secure_url = lambda port, setup=True: None
     try:
         app = Plexonator(demo="calm")
         app.cfg = {**DEFAULTS, "phone": True, "port": 0}
@@ -365,9 +366,15 @@ async def selftest_phone_page():
                     break
             assert isinstance(app.screen, PairPhone), app.screen  # nothing paired yet: the QR comes up by itself
             assert "▀" in app.screen.qr or "█" in app.screen.qr
-            port = app.phone.server_address[1]
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
+            port = app.phone[0].server_address[1]
+            with urllib.request.urlopen(f"http://127.0.0.2:{port}/", timeout=5) as r:
                 assert b"<main>" in r.read()
+            remote = app.phone[0].remote
+            assert remote.handle("POST", ["handoff"], {}, "phone", "reply")[0] == 409  # no https yet
+            remote.https = "https://pc.example.ts.net"
+            status, out = remote.handle("POST", ["handoff"], {}, "phone", "reply")
+            code = out["url"].split("#pair=")[1]
+            assert status == 200 and out["url"].startswith("https://pc.example.ts.net/#pair=") and pair(code, "app"), out
             await pilot.press("escape")
             app.cfg["phone"] = False
             app.apply_config()
@@ -375,10 +382,14 @@ async def selftest_phone_page():
             app.cfg.update(phone=True, port=port)  # straight back on: the same port must be free again
             app.apply_config()
             assert app.phone, "port still taken after Phone off"
+            second = Plexonator(demo="calm")  # a second dashboard leaves the page to the first, quietly
+            second.cfg = {**DEFAULTS, "phone": True, "port": port}
+            async with second.run_test(size=(120, 45)):
+                assert second.phone == [] and second.phone_url == f"http://127.0.0.2:{port}", second.phone
             app.cfg["phone"] = False
             app.apply_config()
     finally:
-        config.REMOTE, config.CONFIG, server.tailscale_ip = real
+        config.REMOTE, config.CONFIG, server.tailscale_ip, server.secure_url = real
 
 
 async def selftest_phone():

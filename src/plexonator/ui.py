@@ -272,7 +272,7 @@ class Plexonator(App):
         self.main = None  # the dashboard screen, set on mount
         self.cfg = {**DEFAULTS, **load_json(config.CONFIG, {})}
         self.watch = Watcher(demo)
-        self.phone = self.phone_url = None  # the phone page's server, and its Tailscale address
+        self.phone = self.phone_url = None  # the phone page's servers ([] when another plexonator serves it), its address
         self.rows = []
         self.cpu_hist, self.net_prev = [], None
         if demo:  # a history to draw from the first frame
@@ -302,43 +302,46 @@ class Plexonator(App):
             self.timer.stop()
         self.timer = self.set_interval(self.cfg["refresh"], self.tick)
         self.on_resize()
-        if self.cfg["phone"] != bool(self.phone):
+        if self.cfg["phone"] != (self.phone is not None):
             self.start_phone() if self.cfg["phone"] else self.stop_phone()
 
     # ── the phone page, served from the dashboard ──
     def start_phone(self):
-        from .server import load_remote, make_server, pairing_link, tailscale_ip  # only for those who turn it on
-        port, ip = int(self.cfg["port"]), tailscale_ip()
+        from .server import address, listen, load_remote, pairing_link, serving_elsewhere  # only for those who turn it on
+        port = int(self.cfg["port"])
         try:
-            self.phone = make_server(port, self.demo, self.watch, ip or "127.0.0.1")
+            self.phone = listen(port, self.demo, self.watch)
         except OSError:
-            self.phone = None
-            self.cfg["phone"] = False
-            return self.notify(f"Port {port} is taken: is plexonator --serve or another dashboard serving the phone? "
-                               "Stop it, then turn Phone on again.", severity="error", timeout=15)
-        self.phone.remote.start()
-        threading.Thread(target=self.phone.serve_forever, daemon=True).start()
-        if not ip:
+            if not serving_elsewhere(port):
+                self.cfg["phone"] = False
+                return self.notify(f"Port {port} is taken by another program. Pick another: plexonator --set port=7434",
+                                   severity="error", timeout=15)
+            self.phone = []  # plexonator --serve has it: pairing goes through the shared device file
+        else:
+            self.phone[0].remote.start()
+            for httpd in self.phone:
+                threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.phone_url = address(port)
+        if not self.phone_url:
             return self.notify("Install Tailscale on this computer and your phone, signed in to the same account, "
                                "then turn Phone on again.", severity="warning", timeout=30)
-        self.phone_url = f"http://{ip}:{port}"
-        self.notify(f"Phone page on: {self.phone_url}", timeout=8)
-        if not load_remote()["devices"]:
+        if self.phone and not load_remote()["devices"]:
             self.push_screen(PairPhone(self.phone_url, *pairing_link(self.phone_url)[1:]))
 
     def stop_phone(self):
-        if self.phone:
-            self.phone.remote.running = False
-            self.phone.shutdown()  # at most half a second; the port is free again only once both are done
-            self.phone.server_close()
-            self.phone = self.phone_url = None
+        for httpd in self.phone or []:
+            httpd.remote.running = False
+            httpd.shutdown()  # at most half a second; the port is free again only once both are done
+            httpd.server_close()
+        self.phone = self.phone_url = None
 
     def action_pair(self):
-        if not self.phone:
+        if self.phone is None:
             return self.notify("Turn Phone on first: press s.", severity="warning")
         if not self.phone_url:
             return self.notify("Tailscale is not signed in on this computer.", severity="warning")
-        from .server import pairing_link
+        from .server import address, pairing_link
+        self.phone_url = address(int(self.cfg["port"]))  # https may have arrived since
         self.push_screen(PairPhone(self.phone_url, *pairing_link(self.phone_url)[1:]))
 
     def on_resize(self, event=None):
@@ -512,4 +515,4 @@ class Plexonator(App):
         clashing = sum(any(s for s, _ in r["clash"]) for r in rows)
         table.border_title = (f"AGENTS  {count['needs']} need you · " if count["needs"] else "AGENTS  ") + \
             f"{count['working']} working / {len(rows) - subs}" + (f" · {subs} subagents" if subs else "") + (f" · ⚠ {clashing} editing the same files" if clashing else "")
-        table.border_subtitle = "enter details · g go to pane · a new agent" + (" · phone on" if self.phone else "")
+        table.border_subtitle = "enter details · g go to pane · a new agent" + (" · phone on" if self.phone is not None else "")
