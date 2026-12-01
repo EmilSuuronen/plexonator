@@ -70,8 +70,7 @@ and sign in with the same account. On WSL, install it inside WSL:
 Then, on the computer, start plexonator, press `s` and turn **Phone** on. That is saved: from then on
 every `plexonator` also serves your phone.
 
-The first time, Tailscale asks once to allow sharing; plexonator shows the link, you click Enable. Then a
-QR code comes up. Scan it with the phone's camera and the page opens, already paired. "Add to Home
+A QR code comes up. Scan it with the phone's camera and the page opens, already paired. "Add to Home
 screen" makes it open like an app. Press `p` for a code for another device.
 
 Without a dashboard open, `plexonator --serve` serves the page on its own.
@@ -104,9 +103,10 @@ extra-keys = [['ESC','UP','DOWN','ENTER','y','n','r','KEYBOARD']]
 
 How it is kept safe, and what that means for you:
 
-- The server listens on the computer itself only. Tailscale or an SSH tunnel
-  (`ssh -L 7433:localhost:7433 you@your-computer`) carries it further, encrypted. Do not put it behind a
-  public proxy: whoever can reply to your agents can run commands on your computer.
+- The server listens only on the computer's Tailscale address, which only your own Tailscale devices
+  can reach, and Tailscale encrypts the traffic. Never on your Wi-Fi or the internet. Without Tailscale,
+  on the computer itself only. Do not put it behind a public proxy: whoever can reply to your agents can
+  run commands on your computer.
 - A device is let in by its token, kept in a cookie. The computer stores only a hash of it, in a file
   other users cannot read. A pairing code works once, for ten minutes, and ends after five wrong tries.
 - Approve and Deny are refused when the agent has asked something new since the page last showed it.
@@ -115,11 +115,11 @@ How it is kept safe, and what that means for you:
 - A new Claude in a folder it has not seen first asks whether you trust it. plexonator never answers that
   for you: open the agent, read the question, pick with ↑ ↓ and press Enter.
 - Every reply, key press and start is written to `~/.cache/plexonator/remote.log` with the device's name.
-- Alerts: the page's "Alerts" button notifies while the page is open or recently in the background; phones
-  pause pages after a few minutes. For alerts with the page closed set `notify_url`, for example to an
+- Alerts: phone browsers allow page alerts only on https, which the Tailscale address is not, so for
+  alerts set `notify_url`, for example to an
   [ntfy](https://ntfy.sh) topic. Only the agent's name, its state and the project folder's name are sent there.
-- The computer has to be awake, and on WSL, WSL has to be running. Tailscale was not installed where this
-  was built, so the `tailscale serve` step is untested; the page was tested on `localhost` in a phone-sized browser.
+- The computer has to be awake, and on WSL, WSL has to be running. The page was tested over a
+  Tailscale address and in a phone-sized browser.
 
 ## Open it with every tmux session
 

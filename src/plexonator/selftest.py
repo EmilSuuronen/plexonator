@@ -327,9 +327,9 @@ async def selftest_phone_page():
     """The Phone setting serves the page from the dashboard and offers a QR code; off frees the port."""
     from . import server
     tmp = Path(tempfile.mkdtemp())
-    real = config.REMOTE, config.CONFIG, server.share
+    real = config.REMOTE, config.CONFIG, server.tailscale_ip
     config.REMOTE, config.CONFIG = tmp / "remote.json", tmp / "config.json"
-    server.share = lambda port, say: "https://pc.example.ts.net"  # never touch the real Tailscale
+    server.tailscale_ip = lambda: "127.0.0.1"  # never touch the real Tailscale
     try:
         app = Plexonator(demo="calm")
         app.cfg = {**DEFAULTS, "phone": True, "port": 0}
@@ -347,8 +347,13 @@ async def selftest_phone_page():
             app.cfg["phone"] = False
             app.apply_config()
             assert app.phone is None
+            app.cfg.update(phone=True, port=port)  # straight back on: the same port must be free again
+            app.apply_config()
+            assert app.phone, "port still taken after Phone off"
+            app.cfg["phone"] = False
+            app.apply_config()
     finally:
-        config.REMOTE, config.CONFIG, server.share = real
+        config.REMOTE, config.CONFIG, server.tailscale_ip = real
 
 
 async def selftest_phone():

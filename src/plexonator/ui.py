@@ -307,39 +307,37 @@ class Plexonator(App):
 
     # ── the phone page, served from the dashboard ──
     def start_phone(self):
-        from .server import load_remote, make_server, pairing_link, share  # only for those who turn it on
-        port = int(self.cfg["port"])
+        from .server import load_remote, make_server, pairing_link, tailscale_ip  # only for those who turn it on
+        port, ip = int(self.cfg["port"]), tailscale_ip()
         try:
-            self.phone = make_server(port, self.demo, self.watch)
+            self.phone = make_server(port, self.demo, self.watch, ip or "127.0.0.1")
         except OSError:
             self.phone = None
             self.cfg["phone"] = False
             return self.notify(f"Port {port} is taken: is plexonator --serve or another dashboard serving the phone? "
                                "Stop it, then turn Phone on again.", severity="error", timeout=15)
-        httpd = self.phone
-        httpd.remote.start()
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
-
-        def setup():  # Tailscale can wait on a click in the browser: never on the UI thread
-            url = share(port, lambda m: self.call_from_thread(self.notify, m, timeout=60))
-            self.phone_url = url
-            if url and self.phone is httpd:
-                self.call_from_thread(self.notify, f"Phone page on: {url}", timeout=8)
-                if not load_remote()["devices"]:
-                    self.call_from_thread(self.push_screen, PairPhone(url, *pairing_link(url)[1:]))
-        threading.Thread(target=setup, daemon=True).start()
+        self.phone.remote.start()
+        threading.Thread(target=self.phone.serve_forever, daemon=True).start()
+        if not ip:
+            return self.notify("Install Tailscale on this computer and your phone, signed in to the same account, "
+                               "then turn Phone on again.", severity="warning", timeout=30)
+        self.phone_url = f"http://{ip}:{port}"
+        self.notify(f"Phone page on: {self.phone_url}", timeout=8)
+        if not load_remote()["devices"]:
+            self.push_screen(PairPhone(self.phone_url, *pairing_link(self.phone_url)[1:]))
 
     def stop_phone(self):
         if self.phone:
             self.phone.remote.running = False
-            threading.Thread(target=self.phone.shutdown, daemon=True).start()  # waits for the serve loop: not here
+            self.phone.shutdown()  # at most half a second; the port is free again only once both are done
+            self.phone.server_close()
             self.phone = self.phone_url = None
 
     def action_pair(self):
         if not self.phone:
             return self.notify("Turn Phone on first: press s.", severity="warning")
         if not self.phone_url:
-            return self.notify("The phone page is not shared through Tailscale yet; see the messages above.", severity="warning")
+            return self.notify("Tailscale is not signed in on this computer.", severity="warning")
         from .server import pairing_link
         self.push_screen(PairPhone(self.phone_url, *pairing_link(self.phone_url)[1:]))
 

@@ -1,7 +1,7 @@
 """--serve: a web page and JSON API for watching and answering agents from another device.
 
-It listens on this machine only (127.0.0.1). Other devices reach it through Tailscale
-(`tailscale serve`) or an SSH tunnel, which also do the encryption. Everything but the static
+It listens on this computer's Tailscale address, which only this person's own Tailscale devices can
+reach and which Tailscale encrypts; without Tailscale, on 127.0.0.1 only. Everything but the static
 page needs the token of a paired device, and what a device may do is fixed when it is paired.
 """
 import hashlib
@@ -12,7 +12,6 @@ import re
 import secrets
 import shutil
 import socket
-import subprocess
 import sys
 import threading
 import time
@@ -143,10 +142,15 @@ def push(url, text):
         pass
 
 
-def address():
-    """Where other devices find the page once `tailscale serve` runs, or None without Tailscale."""
-    name = str(((_json("tailscale", "status", "--json") or {}).get("Self") or {}).get("DNSName") or "").rstrip(".")
-    return f"https://{name}" if name else None
+def tailscale_ip():
+    """This computer's Tailscale IPv4 address, or None when Tailscale is not installed or not signed in."""
+    ips = ((_json("tailscale", "status", "--json") or {}).get("Self") or {}).get("TailscaleIPs") or []
+    return next((ip for ip in ips if "." in ip), None)
+
+
+def address(port):
+    ip = tailscale_ip()
+    return f"http://{ip}:{port}" if ip else None
 
 
 class Remote:
@@ -336,43 +340,11 @@ class Handler(BaseHTTPRequestHandler):
         self.route("POST")
 
 
-def make_server(port, demo=None, watch=None):
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)  # this machine only, never the network
+def make_server(port, demo=None, watch=None, host="127.0.0.1"):
+    httpd = ThreadingHTTPServer((host, port), Handler)  # never 0.0.0.0: not the café Wi-Fi, only Tailscale
     httpd.daemon_threads = True
     httpd.remote = Remote(demo, watch)
     return httpd
-
-
-def share(port, say=print):
-    """Make the page reachable from this person's own devices with `tailscale serve`, once.
-    Returns the https address, or None (with the reason told through `say`) when Tailscale cannot do it yet."""
-    if not shutil.which("tailscale"):
-        say("Tailscale is not installed, so only this computer can open the page. Install it once with:\n"
-            "    curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up")
-        return None
-    url = address()
-    if not url:
-        say("Tailscale is not signed in. Run once: sudo tailscale up")
-        return None
-    status = json.dumps(_json("tailscale", "serve", "status", "--json") or {})
-    if f"127.0.0.1:{port}" not in status and f"localhost:{port}" not in status:
-        try:
-            # the first time Tailscale names a page where sharing is allowed, then waits until it is
-            proc = subprocess.Popen(["tailscale", "serve", "--bg", str(port)], stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, text=True)
-            for line in proc.stdout:
-                link = re.search(r"https://login\.tailscale\.com/\S+", line)
-                if link:
-                    say(f"Tailscale asks once to allow sharing the page. Open this link, click Enable, "
-                        f"and plexonator carries on by itself:\n    {link[0]}")
-            ok = proc.wait() == 0
-        except KeyboardInterrupt:
-            ok = False
-        if not ok:
-            say("Tailscale did not share the page. If it said access denied, allow it once with:\n"
-                "    sudo tailscale set --operator=$USER\nthen start plexonator again.")
-            return None
-    return url
 
 
 def pairing_link(url, level="launch"):
@@ -401,20 +373,20 @@ def show_pairing(url, level="launch"):
 def serve(demo=None):
     port = int({**DEFAULTS, **load_json(config.CONFIG, {})}["port"])
     try:
-        httpd = make_server(port, demo)
+        httpd = make_server(port, demo, host=tailscale_ip() or "127.0.0.1")
     except OSError as e:
         sys.exit(f"Cannot listen on port {port}: {e}. Is plexonator --serve already running? "
                  f"Another port: plexonator --set port=7434")
     sys.stdout.reconfigure(line_buffering=True)  # under nohup or a service the lines below must not sit in a buffer
     httpd.remote.start()
-    url = share(port)
+    url = address(port)
     count = len(load_remote()["devices"])
     if url and not count:
         show_pairing(url)
     elif url:
         print(f"Your devices open {url}   ({count} paired; add one with plexonator --pair)")
     else:
-        print(f"For now the page is on this computer only: http://127.0.0.1:{port}")
+        print(f"Tailscale is not signed in, so the page is on this computer only: http://127.0.0.1:{port}")
     print("Leave this running. Ctrl+C stops it.", flush=True)
     try:
         httpd.serve_forever()
@@ -427,7 +399,7 @@ def pair_command(level):
         sys.exit(f"unknown level: {level} (choose from {', '.join(LEVELS)})")
     can = {"view": "see your agents", "reply": "see your agents, answer their questions and type replies",
            "launch": "see, answer and reply to your agents, and start new ones"}[level]
-    url = address()
+    url = address(int({**DEFAULTS, **load_json(config.CONFIG, {})}["port"]))
     if url:
         show_pairing(url, level)
     else:
