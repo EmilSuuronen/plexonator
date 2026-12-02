@@ -16,11 +16,15 @@ from .mux import mux_map, peek, send
 from .tokens import SOURCES, scan_file, totals
 
 RUNTIMES = ("node", "bun", "deno", "python", "python3")
+# Claude Code keeps one record per process: its current session (it changes on /clear) and busy or idle
+CLAUDE_SESSIONS = HOME / ".claude" / "sessions"
+BUSY = {"busy": True, "idle": False}
 
 
 def agent_name(name, cmdline, names):
     """Which configured agent a process is, or None. Only looks past argv[0] for script runtimes."""
-    cands = [name] + [os.path.basename(c) for c in cmdline[:2 if name in RUNTIMES else 1]]
+    # argv[0] may be rewritten with words after the name: Claude's background job is "claude bg-spare"
+    cands = [name] + [os.path.basename(c).split(" ")[0] for c in cmdline[:2 if name in RUNTIMES else 1]]
     return next((n for n in names if n in cands), None)
 
 
@@ -45,11 +49,17 @@ def session_log(name, cwd, sid, tokens):
     return best and best[1]
 
 
-def agent_state(cpu, act, hook, now):
-    """needs / working / done / idle. The hook's last event wins while nothing has been logged since."""
-    if hook and hook.get("state") in ("needs", "done") and (act is None or act <= hook["ts"] + 1):
+def agent_state(cpu, act, hook, now, busy=None):
+    """needs / working / done / idle. The hook's last event wins while nothing has been logged since.
+    busy: what Claude Code's own process record says (True, False, or None when it has none)."""
+    fresh = hook and hook.get("state") in ("needs", "done") and (act is None or act <= hook["ts"] + 1)
+    if fresh and hook["state"] == "needs":
         # shortcut: a tool that runs long after you approve it still reads "needs" until it finishes,
         # because Claude Code sends no event at approval
+        return "needs"
+    if busy is not None:
+        return "working" if busy else "done" if hook and hook.get("state") == "done" else "idle"
+    if fresh:
         return hook["state"]
     if cpu > 10 or (act is not None and now - act < 15):
         return "working"
@@ -138,13 +148,22 @@ ORDER = {"needs": 0, "working": 1, "done": 2, "idle": 3}
 def find_agents(names, procs, mux, tokens):
     """procs: pid -> Process, kept between calls so cpu_percent has a baseline."""
     found = {}
-    for p in psutil.process_iter(["pid", "ppid", "name", "cmdline"]):
+    for p in psutil.process_iter(["pid", "ppid", "name", "cmdline", "create_time"]):
         hit = agent_name(p.info["name"] or "", p.info["cmdline"] or [], names)
         if hit:
-            found[p.info["pid"]] = (hit, p)
+            rec = load_json(CLAUDE_SESSIONS / f"{p.info['pid']}.json", None) if hit == "claude" else None
+            if rec and rec.get("startedAt", 0) / 1000 < (p.info["create_time"] or 0) - 5:
+                rec = None  # left by an earlier process with the same pid
+            found[p.info["pid"]] = (hit, p, rec)
+    # with Claude's records, a Claude process without one is its daemon or a spare, never an agent;
+    # a background job runs in a process under other Claude processes, so the record decides, not the parent
+    records = any(rec for _, _, rec in found.values())
     rows, now = [], time.time()
-    for pid, (name, p) in found.items():
-        if p.info["ppid"] in found:
+    for pid, (name, p, rec) in found.items():
+        if name == "claude" and records:
+            if not rec:
+                continue
+        elif p.info["ppid"] in found:
             continue  # wrapper + child process: show one row
         q = procs.setdefault(pid, p)
         try:
@@ -152,9 +171,11 @@ def find_agents(names, procs, mux, tokens):
                 cpu, mem, cwd, started = q.cpu_percent(None), q.memory_info().rss, q.cwd(), q.create_time()
             # q itself: `tmux new-window claude`. WezTerm panes are keyed by tty instead of pid.
             pane = next((mux[a.pid] for a in [q, *q.parents()] if a.pid in mux), None) or mux.get(q.terminal(), {})
+            if (rec or {}).get("kind") == "bg":
+                pane = {}  # a background job has no pane: the one above it shows another session, never type there
         except psutil.Error:
             continue
-        log = session_log(name, cwd, pane.get("sid"), tokens)
+        log = session_log(name, cwd, rec.get("sessionId") if rec else pane.get("sid"), tokens)
         st = tokens.get(name, {}).get(str(log), {}) if log else {}
         try:
             act = log.stat().st_mtime if log else None
@@ -162,8 +183,9 @@ def find_agents(names, procs, mux, tokens):
             act = None
         hook = load_json(config.STATE / f"{log.stem}.json", None) if log and name == "claude" else None
         rows.append({"id": pid, "name": name, "pid": pid, "cpu": cpu, "mem": mem, "cwd": cwd, "started": started,
-                     "act": act, "state": agent_state(cpu, act, hook, now), "where": pane.get("where", ""),
-                     "title": pane.get("title") or st.get("title", ""), "target": pane.get("target"),
+                     "act": act, "state": agent_state(cpu, act, hook, now, BUSY.get((rec or {}).get("status"))),
+                     "where": pane.get("where", "") or ("background job" if (rec or {}).get("kind") == "bg" else ""),
+                     "title": pane.get("title") or st.get("title") or (rec or {}).get("name", ""), "target": pane.get("target"),
                      "log": log, "hook": hook, "model": st.get("model"), "ctx": st.get("ctx"),
                      "win": context_window(st), "repo": checkout(cwd), "edits": st.get("edits"),
                      # shortcut: a subagent's tokens show on its own row and are not added to its parent's

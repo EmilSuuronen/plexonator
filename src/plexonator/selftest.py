@@ -52,6 +52,7 @@ def selftest():
     assert agent_name("claude", ["/x/claude"], names) == "claude"
     assert agent_name("node", ["node", "/x/bin/codex"], names) == "codex"
     assert agent_name("vim", ["vim", "codex"], names) is None
+    assert agent_name("2.1.334", ["claude bg-spare", "--bg-spare", "/tmp/x.sock"], names) == "claude"  # a background job
     assert (human(999), human(1500), human(2_500_000), dur(59), dur(3700)) == ("999", "1.5K", "2.5M", "59s", "1h01m")
     listing = [{"id": 0, "is_plugin": True}, {"id": 0, "tab_position": 1, "tab_id": 3, "title": "claude"}]
     z = zellij_panes([(7, {"ZELLIJ_SESSION_NAME": "s", "ZELLIJ_PANE_ID": "0"}), (8, {"PATH": "x"})], lambda s: listing)
@@ -109,6 +110,10 @@ def selftest_agents():
     assert agent_state(0, 900, {"state": "working", "ts": 950}, now) == "working"  # quiet, but mid-turn
     assert agent_state(0, 100, {"state": "working", "ts": 100}, now) == "idle"  # stale: interrupted
     assert agent_state(0, 100, None, now) == "idle" and agent_state(50, None, None, now) == "working"
+    # Claude's own process record: busy beats a stale log, idle beats CPU, a fresh question still wins
+    assert agent_state(0, 100, {"state": "done", "ts": 100}, now, busy=True) == "working"
+    assert agent_state(50, 990, None, now, busy=False) == "idle"
+    assert agent_state(0, 900, {"state": "needs", "ts": 950}, now, busy=True) == "needs"
 
     log = tmp / "session.jsonl"
     log.write_text("\n".join(json.dumps(d) for d in (

@@ -68,7 +68,7 @@ class Choice(Static, can_focus=True):
 
 
 class Settings(ModalScreen):
-    """Changes apply as you make them and are saved when the dialog closes."""
+    """Changes apply and are saved as you make them."""
     BINDINGS = [("escape", "close", "Close"), ("up", "app.focus_previous"), ("down", "app.focus_next")]
 
     def compose(self):
@@ -88,12 +88,16 @@ class Settings(ModalScreen):
     def changed(self, choice):
         self.app.cfg[choice.id.removeprefix("set-")] = choice.value  # ids are prefixed: the dashboard has #logo and #agents
         self.app.apply_config()  # live preview: theme, logo and refresh rate take effect at once
+        self.save()  # at once: quitting or tapping away must not lose it
 
-    def action_close(self):
+    def save(self):
         self.app.cfg["agents"] = self.query_one("#set-agents", Input).value
         # only the dialog's own keys: the rest of the file may have changed under us (--set)
         save_json(config.CONFIG, {**load_json(config.CONFIG, {}),
                                   **{k: self.app.cfg[k] for k in ("refresh", "theme", "logo", "replies", "phone", "agents")}})
+
+    def action_close(self):
+        self.save()
         self.dismiss()
 
 
