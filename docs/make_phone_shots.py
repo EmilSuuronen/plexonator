@@ -33,10 +33,10 @@ with sync_playwright() as p:
     page.goto(f"{url}/#pair={server.new_pairing('launch')}")
     page.wait_for_timeout(3200)  # past the "paired" note
     page.screenshot(path=OUT / "phone-list.png")
-    page.click(".agent.needs")
+    page.click(".card.needs .card-main")
     page.wait_for_timeout(1500)
     page.screenshot(path=OUT / "phone-chat.png")
-    page.click("header .icon[title=Terminal]")
+    page.click(".tab:nth-child(2)")
     page.wait_for_timeout(800)
     page.screenshot(path=OUT / "phone-pane.png")
 print("wrote", *sorted(OUT.glob("phone-*.png")))

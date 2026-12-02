@@ -251,16 +251,25 @@ def codex_chat(d, side=False):
     return []
 
 
-def read_chat(log, name, side=False, keep=80, tail=8_000_000):
-    """The conversation at the end of a session log: [{role: you | agent | tool, text}], oldest first."""
-    parse, out = claude_chat if name == "claude" else codex_chat, []
-    for line in _tail(log, tail):
-        if b'"type":"api-request' in line[:200]:  # Claude's request copies: big, and never a message
-            continue
+def read_chat(log, name, side=False, keep=80, tails=(8_000_000, 64_000_000)):
+    """The conversation at the end of a session log: [{role: you | agent | tool, text}], oldest first.
+    Reads further back when the end holds few messages, as when screenshots fill it."""
+    parse = claude_chat if name == "claude" else codex_chat
+    for tail in tails:
+        out = []
+        for line in _tail(log, tail):
+            # Claude's request copies and tool results with images are big and never a message
+            if len(line) > 300_000 or b'"type":"api-request' in line[:200]:
+                continue
+            try:
+                out += parse(json.loads(line), side)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
         try:
-            out += parse(json.loads(line), side)
-        except (ValueError, KeyError, TypeError, AttributeError):
-            continue
+            if len(out) >= keep or os.path.getsize(log) <= tail:
+                break
+        except OSError:
+            break
     return out[-keep:]
 
 

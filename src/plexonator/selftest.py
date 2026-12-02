@@ -186,7 +186,11 @@ def selftest_chat():
     assert read_chat(log, "claude") == [{"role": "you", "text": "fix the bug"}, {"role": "agent", "text": "On it."},
                                         {"role": "tool", "text": "Bash ls"}], read_chat(log, "claude")
     assert read_chat(log, "claude", side=True) == [{"role": "agent", "text": "side"}]
-    item = lambda p: json.dumps({"type": "response_item", "payload": p})
+    # screenshots fill the end of the log: read further back, and skip the big lines unparsed
+    image = say("user", [{"type": "tool_result", "content": [{"type": "image", "data": "A" * 400_000}]}])
+    log.write_text("\n".join([say("user", "earlier")] + [image] * 3))
+    assert read_chat(log, "claude", tails=(500_000, 2_000_000)) == [{"role": "you", "text": "earlier"}], read_chat(log, "claude")
+    item =lambda p: json.dumps({"type": "response_item", "payload": p})
     log.write_text("\n".join([
         item({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>"}]}),
         item({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "go"}]}),
