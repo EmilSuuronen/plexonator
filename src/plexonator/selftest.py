@@ -67,9 +67,13 @@ def selftest():
     selftest_conflicts()
     selftest_panes()
     selftest_server()
-    asyncio.run(selftest_settings())
-    asyncio.run(selftest_phone())
-    asyncio.run(selftest_phone_page())
+    real, config.CONFIG = config.CONFIG, Path(tempfile.mkdtemp()) / "config.json"  # the UI tests save settings: never the user's
+    try:
+        asyncio.run(selftest_settings())
+        asyncio.run(selftest_phone())
+        asyncio.run(selftest_phone_page())
+    finally:
+        config.CONFIG = real
     print("selftest ok")
 
 
@@ -422,6 +426,7 @@ async def selftest_phone():
         before = app.cfg["refresh"]
         await pilot.click("#set-refresh")
         assert app.cfg["refresh"] != before
+        assert load_json(config.CONFIG, {})["refresh"] == app.cfg["refresh"]  # saved at once, before the dialog closes
         await pilot.click(next(k for k in app.screen.query("FooterKey") if k.key == "escape"))
         await pilot.pause()
         assert app.screen is app.main
