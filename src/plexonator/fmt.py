@@ -54,6 +54,8 @@ def detail_text(r, d, screen="", replies=False):
     now = time.time()
     sym, word, _, colour = STATES[r["state"]]
     message = (r.get("hook") or {}).get("message") if r["state"] == "needs" else None
+    ask = (r.get("hook") or {}).get("ask") if r["state"] == "needs" else None
+    ask = ask if ask and ask.get("tool") else None
     pct, tok, clash = ctx_pct(r), r.get("tok"), r.get("clash") or []
     shared = [text for severe, text in clash if not severe]
 
@@ -61,7 +63,11 @@ def detail_text(r, d, screen="", replies=False):
         return Content.from_markup(f"[b $accent]{label:<8}[/]" + markup, **values)
     lines = [
         field("STATE", f"[b {colour}]{sym} {word}[/]  $message", message=str(message or "")),
+        *([field("ASKS", "[b]$tool[/] $text  [dim]$more[/]", tool=ask["tool"], text=" ".join(ask.get("text", "").split())[:300],
+                 more={"low": "low risk", "high": "look closely"}.get(ask.get("risk"), ""))] if ask else []),
+        *([field("STUCK", "[$warning]$v[/]", v=r["stuck"]["text"])] if r.get("stuck") else []),
         field("TASK", "$v", v=r["title"] or "—"),
+        *([field("WORK", "own worktree on $b [dim](from $base)[/]", b=r["tree"]["branch"], base=r["tree"].get("base", ""))] if r.get("tree") else []),
         field("MODEL", "$v   [b $accent]BRANCH[/] $branch", v=str(r.get("model") or "—"), branch=str(d.get("branch") or "—")),
         field("PANE", "$v   [dim]pid $pid · up $up · active $active[/]", v=r["where"] or "not in a known pane",
               pid=str(r["pid"]), up=dur(now - r["started"]), active=dur(now - r["act"]) + " ago" if r["act"] else "unknown"),
@@ -77,9 +83,18 @@ def detail_text(r, d, screen="", replies=False):
         text = " ".join(str(d.get(key) or "").split())
         lines += [Content(""), Content.from_markup(f"[b $accent]{label}[/]"),
                   Content(text[:limit] + ("…" if len(text) > limit else "") if text else "—")]
+    news = (r.get("news") or [])[-1:]
+    if news:
+        n = news[0]
+        facts = " · ".join(x for x in (f"{len(n['files'])} files" if n.get("files") else "", f"{len(n['commits'])} commits" if n.get("commits") else "",
+                                       f"tests {n['tests']}" if n.get("tests") else "") if x)
+        lines += [Content(""), Content.from_markup("[b $accent]LAST TURN[/]  [dim]$facts[/]", facts=facts), Content(n.get("text") or "—")]
     if screen:
         lines += [Content(""), Content.from_markup("[b $accent]LIVE PANE[/]"), *(Content(row[:88]) for row in screen.split("\n"))]
     keys = "y approve · n deny · r reply · " if replies else ""
+    keys += "A always allow · " if replies and ask and ask.get("rule") else ""
+    keys += "f fix · " if replies and r.get("stuck") else ""
+    keys += "" if r.get("sub") else "d changes · "
     return Content("\n").join(lines + [Content(""), Content.from_markup(f"[dim]{keys}g go to pane · esc close[/]")])
 
 

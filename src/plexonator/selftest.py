@@ -33,7 +33,8 @@ from .work import changes, make, merge, parse, remove, worktree_of
 from .mux import kitty_panes, peek, send, spawn, stop, wezterm_panes, zellij_panes
 from .tokens import _day, codex_limits, feed_claude, feed_codex, totals
 from .server import make_server, new_pairing, pair
-from .ui import Detail, NewAgent, PairPhone, Plexonator, Reply
+from .demo import DEMO_CHANGES, DEMO_REVIEW, DEMO_SUGGESTIONS, DEMO_TASKS
+from .ui import Changes, Choice, Detail, NewAgent, PairPhone, Plexonator, Reply, Rules, Tasks
 
 
 def selftest():
@@ -592,6 +593,28 @@ def selftest_server():
                 assert listing == {"path": str(tmp), "parent": str(tmp.parent), "dirs": ["c", "sub dir"], "repo": False, "checks": []}, listing
                 assert call("/api/folders", {"path": "/nonexistent"}, starter)[0] == 404
                 assert call("/api/folders", {"path": str(tmp)}, replier)[0] == 403
+                # the board, the rules and the settings over HTTP: only a device that may start agents changes them
+                seen = json.loads(call("/api/agents", token=starter)[1])
+                assert len(seen["tasks"]) == len(DEMO_TASKS) and seen["suggestions"] == DEMO_SUGGESTIONS and seen["settings"]["parallel"] == 3
+                asking = next(x for x in seen["agents"] if x["state"] == "needs")
+                assert asking["ask"]["tool"] == "Bash" and asking["ask"]["text"] and "rule" not in asking["ask"], asking["ask"]
+                assert any(x["stuck"] and x["stuck"]["fixes"][0]["label"] for x in seen["agents"]) and any(x["news"] for x in seen["agents"])
+                assert json.loads(call("/api/agents", token=replier)[1])["suggestions"] == []
+                queue = lambda who=starter, **body: call("/api/tasks", {"prompt": "Do it", "folder": str(tmp), "agent": "cat", **body}, who)
+                assert queue(replier)[0] == 403 and queue(prompt=" ")[0] == 400 and queue(agent="sh")[0] == 400 and queue(to="gone")[0] == 400
+                status, body, _ = queue(check="true", after=["nope"])
+                made = tasks()[-1]
+                assert status == 200 and made["id"] == json.loads(body)["id"] and made["after"] == [] and made["check"] == "true", made
+                act_on = lambda what: call(f"/api/tasks/{made['id']}/{what}", {}, starter)[0]
+                assert (act_on("cancel"), act_on("cancel"), act_on("retry"), act_on("delete"), act_on("delete")) == (200, 409, 200, 200, 409)
+                assert call("/api/settings", {"parallel": 2, "review": "off", "worktrees": False}, starter)[0] == 200
+                assert load_json(config.CONFIG, {})["parallel"] == 2 and remote.cfg["review"] == "off" and remote.cfg["agents"] == "cat,no-such-agent"
+                assert call("/api/settings", {"parallel": 99}, starter)[0] == 400 and call("/api/settings", {"parallel": 1}, replier)[0] == 403
+                assert call("/api/suggestions/nope", {"accept": True}, starter)[0] == 404
+                assert "files" in json.loads(call(f"/api/agents/{asking['id']}/changes", token=viewer)[1])
+                assert call(f"/api/agents/{asking['id']}/merge", {}, replier)[0] == 403 and call(f"/api/agents/{asking['id']}/always", {}, replier)[0] == 403
+                assert call(f"/api/agents/{asking['id']}/fix", {"kind": "nudge"}, viewer)[0] == 403
+                assert call(f"/api/agents/{asking['id']}/always", {"asked": 1}, starter)[0] == 409  # not the question on screen
                 start = lambda **body: call("/api/launch", {"folder": str(tmp / "sub dir"), "agent": "cat", **body}, starter)
                 assert start(folder="/nonexistent")[0] == 400 and start(agent="sh")[0] == 400  # sh: not in the settings
                 assert start(prompt="--help")[0] == 502  # tmux passes the prompt as an argument
@@ -666,7 +689,7 @@ async def selftest_phone():
         await pilot.pause()
         assert isinstance(app.screen, Detail) and app.screen.query_one("#detail").size.width <= 46, app.screen
         keys = {k.key: k for k in app.screen.query("FooterKey")}
-        assert list(keys) == ["escape", "g", "y", "n", "r"], keys  # tappable: the phone keyboard may be hidden
+        assert list(keys) == ["escape", "g", "y", "n", "r", "d"], keys  # tappable: the phone keyboard may be hidden
         await pilot.click(keys["escape"])
         await pilot.pause()
         assert app.screen is app.main
@@ -689,6 +712,26 @@ async def selftest_phone():
         await pilot.press("h", "i", "enter")  # spawn refuses a missing folder: nothing starts
         await pilot.pause(0.3)
         assert app.screen is app.main
+        # the board, the rules and an agent's changes each open, show the demo's data and close again
+        await pilot.press("t")
+        await pilot.pause(0.2)
+        assert isinstance(app.screen, Tasks) and app.screen.query_one("#tasks", DataTable).row_count == len(DEMO_TASKS)
+        await pilot.press("a")
+        assert isinstance(app.screen, NewAgent) and app.screen.queue and app.screen.query_one("#new-after", Choice).options[0] == "nothing"
+        await pilot.press("enter")  # a task needs a prompt
+        assert isinstance(app.screen, NewAgent)
+        await pilot.press("escape", "escape", "l")
+        await pilot.pause(0.2)
+        assert isinstance(app.screen, Rules) and app.screen.query_one("#rules", DataTable).row_count == len(DEMO_SUGGESTIONS)
+        await pilot.press("y", "escape")  # the demo changes nothing
+        app.main.query_one("#agents", DataTable).move_cursor(row=0)
+        await pilot.press("enter", "d")
+        await pilot.pause(0.6)
+        assert isinstance(app.screen, Changes) and app.screen.found is DEMO_CHANGES and app.screen.review is DEMO_REVIEW
+        await pilot.press("m")  # asks nothing in the demo
+        assert isinstance(app.screen, Changes)
+        await pilot.press("escape", "escape")
+        assert app.screen is app.main and "ϟ 1 stuck" in str(app.main.query_one("#agents").border_title)
 
 
 async def selftest_settings():

@@ -380,6 +380,109 @@ footer:empty { display: none; }
 .step .n { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--surface-3);
            color: var(--text); font-size: 12px; font-weight: 700; }
 .step code { font: 12.5px var(--mono); color: var(--text); background: var(--surface-3); padding: 1px 6px; border-radius: 6px; white-space: nowrap; }
+/* home: bottom tabs */
+footer.home { padding: 0 8px env(safe-area-inset-bottom); }
+.nav { display: flex; }
+.navtab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 9px 0 8px; color: var(--text-3); font-size: 11.5px; font-weight: 600; }
+.navtab.on { color: var(--text); }
+.navicon { position: relative; display: grid; place-items: center; width: 56px; height: 30px; border-radius: 15px; transition: background .2s; }
+.navtab.on .navicon { background: var(--accent-soft); color: var(--accent); }
+.navicon .i { width: 22px; height: 22px; }
+.badge { position: absolute; top: -3px; left: 32px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--surface-3); color: var(--text);
+         font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--bg); }
+.badge.hot { background: var(--needs); color: #2a0a12; }
+footer.home ~ .fab, .fab.up { bottom: calc(var(--dock) + 16px); }
+.link { border: 0; background: none; padding: 6px 8px; margin: -6px -8px; color: var(--accent); font-size: 13px; font-weight: 650; border-radius: 8px; }
+.link:active { background: var(--accent-soft); }
+
+/* while you were away */
+.away { margin: 12px 0 2px; border-radius: 18px; background: linear-gradient(180deg, rgba(122,162,247,.10), rgba(122,162,247,.04)); border: 1px solid rgba(122,162,247,.28); overflow: hidden; }
+.away-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; color: var(--done); font-size: 13px; }
+.away-head .i { width: 17px; height: 17px; }
+.away-row { display: flex; gap: 11px; align-items: flex-start; padding: 10px 14px; border-top: 1px solid rgba(122,162,247,.14); }
+.away-row:active { background: rgba(122,162,247,.08); }
+.away-title { font-weight: 650; font-size: 14.5px; line-height: 1.3; }
+.away-text { margin-top: 2px; color: var(--text-2); font-size: 13.5px; line-height: 1.45; }
+.facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.fact { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; background: rgba(255,255,255,.06); color: var(--text-2); font-size: 11.5px; font-weight: 600; }
+.fact .i { width: 12px; height: 12px; }
+.fact.good { background: var(--working-soft); color: var(--working); } .fact.bad { background: var(--needs-soft); color: var(--needs); }
+.newdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--done); margin-left: 6px; display: inline-block; vertical-align: middle; }
+.warn.stuck { color: var(--warn); }
+
+/* inbox */
+.hint { margin: 2px 4px 10px; color: var(--text-3); font-size: 12.5px; }
+.sec .link { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.card.q { padding: 14px; touch-action: pan-y; transition: transform .22s ease, opacity .22s ease, border-color .15s, background .15s; will-change: transform; }
+.card.q.yes { border-color: var(--working); background: rgba(158,206,106,.07); } .card.q.no { border-color: var(--needs); background: rgba(247,118,142,.07); }
+.q-body { margin: 12px 0 0; }
+.ask-top { display: flex; align-items: center; gap: 6px; }
+.tool-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; background: var(--surface-3); color: var(--text); font: 600 11.5px var(--mono); }
+.risk { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; }
+.risk.low { background: var(--working-soft); color: var(--working); } .risk.high { background: var(--needs-soft); color: var(--needs); }
+.ask-code { margin: 8px 0 0; padding: 10px 12px; border-radius: 12px; background: #0a0b10; border: 1px solid var(--border-2); color: #d6dcf5;
+            font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9.5em; overflow-y: auto; -webkit-user-select: text; user-select: text; }
+.ask-note { margin-top: 8px; color: var(--text-2); font-size: 13.5px; line-height: 1.45; }
+.ask-seen { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--text-3); font-size: 12.5px; }
+.q-actions { display: flex; gap: 8px; margin-top: 12px; } .q-actions .btn { flex: 1; min-height: 44px; }
+.q-more { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; min-height: 20px; }
+.fixes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.fixes .chip { height: 38px; background: var(--surface-2); border: 1px solid var(--border-2); color: var(--text); font-weight: 600; font-size: 13.5px; }
+.rule-text { font-size: 14.5px; line-height: 1.5; } .rule-text b { font: 600 13.5px var(--mono); color: #f2f4fc; }
+.rule-head { display: flex; gap: 12px; align-items: flex-start; }
+.rule-head .pi { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); flex: none; }
+
+/* tasks */
+.card.task { display: block; width: 100%; padding: 14px; text-align: left; color: inherit; font: inherit; }
+.card.task:active { background: var(--surface-2); }
+.task-head { display: flex; gap: 11px; align-items: flex-start; }
+.tstate { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 10px; background: var(--surface-3); color: var(--text-2); }
+.tstate .i { width: 16px; height: 16px; }
+.task.running .tstate, .task.starting .tstate, .task.checking .tstate { background: var(--working-soft); color: var(--working); }
+.task.done .tstate { background: var(--done-soft); color: var(--done); } .task.failed .tstate { background: var(--needs-soft); color: var(--needs); }
+.task .title { font-weight: 650; font-size: 15px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.task .meta { margin-top: 2px; color: var(--text-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.task .note { margin-top: 8px; color: var(--text-2); font-size: 13px; }
+.task.failed .note { color: var(--needs); }
+.sheet .prompt-text { max-height: 30vh; overflow-y: auto; margin: 0 4px 10px; padding: 12px 14px; border-radius: 14px; background: var(--surface-2); font-size: 14.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bigfield { display: block; width: 100%; min-height: 108px; margin-top: 12px; padding: 14px 16px; border-radius: 18px; background: var(--surface); border: 1px solid var(--border-2);
+            color: var(--text); font: 16px/1.5 var(--sans); resize: none; outline: none; }
+.bigfield:focus { border-color: rgba(187,154,247,.55); }
+.bigfield::placeholder { color: var(--text-3); }
+.textin { display: block; width: 100%; height: 48px; margin-top: 10px; padding: 0 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border-2); color: var(--text); font: 14px var(--mono); outline: none; }
+.textin:focus { border-color: rgba(187,154,247,.55); }
+.optrow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; margin-top: 10px; padding: 8px 14px; border-radius: 16px; background: var(--surface); border: 1px solid var(--border); text-align: left; }
+.optrow .grow b { display: block; font-size: 14.5px; font-weight: 600; } .optrow .grow span { display: block; color: var(--text-3); font-size: 12.5px; line-height: 1.4; }
+.chips.wrap { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0; }
+.chip .av { margin-left: -4px; }
+/* changes */
+.sum { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding: 12px 14px; border-radius: 16px; background: var(--surface); border: 1px solid var(--border); font-size: 13.5px; }
+.sum .mono { font: 12.5px var(--mono); overflow-wrap: anywhere; } .sum .to { color: var(--text-3); }
+.plus { color: var(--working); font: 600 12.5px var(--mono); } .minus { color: var(--needs); font: 600 12.5px var(--mono); }
+.opinion { margin-top: 10px; padding: 14px; border-radius: 16px; background: var(--surface); border: 1px solid rgba(187,154,247,.3); }
+.opinion-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: var(--accent); }
+.opinion-head .i { width: 17px; height: 17px; } .opinion-head .when { margin-left: auto; color: var(--text-3); font-weight: 500; }
+.opinion .msg { margin-top: 8px; font-size: 14px; }
+.opinion .q-actions .btn { min-height: 42px; font-size: 14px; }
+.file { margin-top: 10px; border-radius: 16px; background: var(--surface); border: 1px solid var(--border); overflow: hidden; }
+.file summary { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 8px 14px; list-style: none; font: 12.5px var(--mono); cursor: pointer; }
+.file summary::-webkit-details-marker { display: none; }
+.file summary .grow { overflow-wrap: anywhere; } .file summary .st { color: var(--text-3); font: 11.5px var(--sans); }
+.hunks { overflow-x: auto; border-top: 1px solid var(--border); background: #0a0b10; }
+.hunk-head { padding: 6px 12px; color: var(--text-3); font: 11.5px var(--mono); background: var(--surface-2); white-space: nowrap; position: sticky; left: 0; }
+.dl { display: flex; min-width: max-content; font: 12px/1.6 var(--mono); color: #d0d6f0; white-space: pre; }
+.dl:active { filter: brightness(1.5); }
+.dl .n { flex: none; width: 40px; padding-right: 8px; text-align: right; color: var(--text-3); user-select: none; -webkit-user-select: none; }
+.dl .t { padding: 0 12px 0 6px; }
+.dl.add { background: rgba(158,206,106,.13); } .dl.del { background: rgba(247,118,142,.13); }
+.dl.add .t::before { content: "+ "; color: var(--working); } .dl.del .t::before { content: "- "; color: var(--needs); } .dl.ctx .t::before { content: "  "; }
+.finish { display: flex; gap: 8px; margin-top: 16px; } .finish .btn { flex: 1; }
+.quote { margin: 0 4px 10px; padding: 8px 12px; border-radius: 10px; background: #0a0b10; font: 12px/1.5 var(--mono); color: #d0d6f0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sheet textarea.bigfield { background: var(--surface-2); margin: 0 0 12px; min-height: 96px; }
+.stuckbox { padding: 12px 14px; border-radius: 16px; background: var(--warn-soft); border: 1px solid rgba(224,175,104,.35); }
+.stuckbox .warn { margin: 0; padding: 0; background: none; } .stuckbox .fixes { margin-top: 10px; }
+.ask .ask-body { margin: 8px 0 12px; max-height: 32vh; overflow-y: auto; }
+.tabs.four .tab .i { display: none; }
 """
 JS = r"""
 "use strict";
@@ -401,6 +504,19 @@ let before = null;   // agent id -> state at the last poll, to notice changes
 let view = null;     // the open agent: {id, update(data)}
 let paired = true, timer = 0, startFolder = "", installer = null, failures = 0, onSheetClose = null;
 const secure = window.isSecureContext && location.protocol === "https:";
+let startTo = "", swiping = false, sigs = {};
+// what this device has looked at: session -> when. A digest newer than that is news.
+const seen = (() => { try { return JSON.parse(localStorage.seen || "{}"); } catch (e) { return {}; } })();
+if (!localStorage.since) localStorage.since = String(Date.now() / 1000);  // digests from before this device knew of them are not news
+const fresh = a => (a.news || []).filter(n => n.at > Math.max(seen[a.key] || 0, +localStorage.since));
+function markSeen(a) {
+  if (!a.key || !fresh(a).length) return;
+  seen[a.key] = Date.now() / 1000;
+  for (const k of Object.keys(seen)) if (seen[k] < Date.now() / 1000 - 30 * 86400) delete seen[k];
+  localStorage.seen = JSON.stringify(seen);
+}
+const TASK_WORD = {queued: "Queued", starting: "Starting", running: "Running", checking: "Checking", done: "Done", failed: "Failed", canceled: "Canceled"};
+const TASK_ICON = {queued: "clock", starting: "play", running: "play", checking: "shield", done: "check", failed: "alert", canceled: "close"};
 
 // icons: fixed SVG markup from this file only; text from agents and logs never goes through innerHTML
 const ICONS = {
@@ -434,6 +550,18 @@ const ICONS = {
   layers: '<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/>',
   bot: '<path d="M12 8V4H8"/><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/>',
   enter: '<path d="M9 10 4 15l5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>',
+  inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  tasks: '<path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/>',
+  branch: '<path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+  merge: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/>',
+  spark: '<path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  retry: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+  trash: '<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+  diff: '<path d="M12 3v14M5 10h14M5 21h14"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+  play: '<path d="m6 3 14 9-14 9z"/>',
 };
 function icon(name, cls) {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -763,9 +891,12 @@ function card(a, subs) {
   const box = $("div", "card " + a.state), link = $("a", "card-main");
   link.href = "#a/" + encodeURIComponent(a.id);
   const head = $("div", "card-head"), t = $("div", "grow");
-  t.append($("div", "title", a.title || a.project), $("div", "meta", [a.title ? a.project : a.name, a.where].filter(Boolean).join(" · ")));
+  const title = $("div", "title", a.title || a.project);
+  if (fresh(a).length) title.append($("i", "newdot"));
+  t.append(title, $("div", "meta", [a.title ? a.project : a.name, a.where].filter(Boolean).join(" · ")));
   head.append(avatar(a.name, "", a.state), t, $("span", "when", ago(a.active)));
   link.append(head);
+  if (a.stuck && a.state !== "needs") { const w = $("div", "warn stuck"); w.append(icon("zap"), $("span", "", a.stuck.text)); link.append(w); }
   if (a.state === "needs") {
     const n = $("div", "needs-box"), cta = $("span", "cta", "Review");
     cta.append(icon("right"));
@@ -775,6 +906,7 @@ function card(a, subs) {
   const tags = $("div", "tags");
   if (a.ctx != null) { const c = $("span", "tag"); c.append(meter(a.ctx), a.ctx + "% context"); tags.append(c); }
   if (a.tokens != null) tags.append($("span", "tag", human(a.tokens) + " tokens"));
+  if (a.branch_own) { const b = $("span", "tag"); b.append(icon("branch"), "own branch"); tags.append(b); }
   if (subs.length) tags.append($("span", "tag", subs.length + (subs.length === 1 ? " subagent" : " subagents")));
   if (tags.childElementCount) link.append(tags);
   for (const text of a.clash) { const w = $("div", "warn"); w.append(icon("alert"), $("span", "", text)); link.append(w); }
@@ -797,13 +929,49 @@ async function handoff() {
   try { location.href = (await api("handoff", {})).url; } catch (e) { say(e.message, true); }
 }
 
-function showList() {
+function inboxItems() {
+  const agents = info ? info.agents.filter(a => !a.sub) : [];
+  return {asks: agents.filter(a => a.state === "needs"), stuck: agents.filter(a => a.stuck && a.state !== "needs"),
+          rules: (info && info.suggestions) || []};
+}
+function homeBar(active) {  // the header and the bottom tabs the three home views share
   const logo = Object.assign($("img", "logo"), {src: "/icon.svg", alt: ""}), status = $("div", "subtitle");
   status.append($("i", "live" + (failures > 1 || !info ? " off" : "")), $("span", "", !info ? "Connecting…" : failures > 1 ? "Reconnecting…" : info.host));
   const actions = [];
-  if (installer) actions.push(iconButton("download", "Install the app", async () => { installer.prompt(); installer = null; showList(); }));
+  if (installer) actions.push(iconButton("download", "Install the app", async () => { installer.prompt(); installer = null; route(); }));
   actions.push(iconButton("more", "Settings", openSettings));
   appbar([logo], [$("h1", "", "plexonator"), status], actions);
+  const it = inboxItems(), nav = $("nav", "nav");
+  const open = ((info && info.tasks) || []).filter(t => ["starting", "running", "checking"].includes(t.state)).length;
+  for (const [hash, label, ic, n] of [["", "Agents", "bot", 0], ["#inbox", "Inbox", "inbox", it.asks.length + it.stuck.length + it.rules.length],
+                                       ["#tasks", "Tasks", "tasks", open]]) {
+    const tab = Object.assign($("a", "navtab" + (active === hash ? " on" : "")), {href: hash || "#"}), w = $("span", "navicon");
+    w.append(icon(ic));
+    if (n) w.append($("b", "badge" + (hash === "#inbox" ? " hot" : ""), n));
+    tab.append(w, $("span", "", label));
+    if (active === hash) tab.ariaCurrent = "page";
+    nav.append(tab);
+  }
+  dock.className = "home";
+  dock.replaceChildren(nav);
+  setDock();
+}
+function mount(view, nodes) {  // put a home view's content in place, keeping the scroll position between refreshes
+  const scroll = main.dataset.view === view ? main.scrollTop : 0;
+  main.dataset.view = view;
+  main.replaceChildren(...nodes);
+  main.scrollTop = scroll;
+}
+function factChips(n) {
+  const out = [], chip = (cls, ic, text) => { const c = $("span", "fact" + (cls ? " " + cls : "")); c.append(icon(ic), text); out.push(c); };
+  if (n.files && n.files.length) chip("", "file", n.files.length === 1 ? n.files[0] : n.files.length + " files");
+  if (n.commits && n.commits.length) chip("", "branch", n.commits.length + (n.commits.length === 1 ? " commit" : " commits"));
+  if (n.tests) chip(n.tests === "passed" ? "good" : "bad", n.tests === "passed" ? "check" : "alert", "Tests " + n.tests);
+  return out;
+}
+
+function showList() {
+  homeBar("");
 
   const all = groups(info ? info.agents : []), nodes = [];
   if (info && info.app && !secure) {  // the plain address: send this phone on to the installable app
@@ -812,6 +980,22 @@ function showList() {
     t.append($("b", "", "Get the plexonator app"), $("span", "", "Its own icon, full screen, and alerts."));
     promo.append(pi, t, button("btn primary", "Open", handoff));
     nodes.push(promo);
+  }
+  const news = all.map(g => g.a).filter(a => fresh(a).length);
+  if (news.length) {  // what finished since this device last looked
+    const box = $("div", "away"), head = $("div", "away-head");
+    head.append(icon("clock"), $("b", "grow", "While you were away"), button("link", "Mark all read", () => { news.forEach(markSeen); showList(); }));
+    box.append(head);
+    for (const a of news) {
+      const n = fresh(a).at(-1), row = Object.assign($("a", "away-row"), {href: "#a/" + encodeURIComponent(a.id)}), t = $("div", "grow");
+      t.append($("div", "away-title", a.title || a.project), $("p", "away-text", n.text || "Finished its turn."));
+      const facts = $("div", "facts");
+      facts.append(...factChips(n));
+      if (facts.childElementCount) t.append(facts);
+      row.append(avatar(a.name, "sm", a.state), t);
+      box.append(row);
+    }
+    nodes.push(box);
   }
   if (!info) nodes.push($("div", "skel short"), $("div", "skel"), $("div", "skel"), $("div", "skel"));
   else if (!all.length) {
@@ -844,16 +1028,250 @@ function showList() {
       nodes.push(h, ...list.map(g => card(g.a, g.subs)));
     }
     if (info.launch) {
-      const fab = Object.assign($("a", "fab"), {href: "#new", onclick: () => { startFolder = ""; }});
+      const fab = Object.assign($("a", "fab up"), {href: "#new", onclick: () => { startFolder = ""; }});
       fab.append(icon("plus"), "New agent");
       nodes.push($("div", "spacer"), fab);
     }
   }
-  const scroll = main.scrollTop;
-  main.replaceChildren(...nodes);
-  main.scrollTop = scroll;
-  dock.replaceChildren();
-  setDock(info && info.launch && all.length ? 76 : 0);
+  mount("list", nodes);
+}
+
+// ── the inbox: everything that waits for you, in one list ──
+function askBody(a) {  // what an agent asks: the tool and its command when we know them, else its own words
+  const out = [];
+  if (a.ask && a.ask.tool) {
+    const top = $("div", "ask-top");
+    top.append($("span", "tool-chip", a.ask.tool));
+    if (a.ask.risk !== "normal") top.append($("span", "risk " + a.ask.risk, a.ask.risk === "low" ? "Low risk" : "Look closely"));
+    out.push(top);
+    if (a.ask.text) out.push($("pre", "ask-code", a.ask.text));
+    if (a.ask.note) out.push($("p", "ask-note", a.ask.note));
+    if (a.ask.count) {
+      const seenBefore = $("p", "ask-seen");
+      seenBefore.append(icon("check"), "Approved " + a.ask.count + (a.ask.count === 1 ? " time" : " times") + " before in " + a.ask.project);
+      out.push(seenBefore);
+    }
+  } else out.push($("p", "ask-note", a.message || "It is asking something. Open it to see the options."));
+  return out;
+}
+async function answer(a, key) {
+  try {
+    await api("agents/" + encodeURIComponent(a.id) + "/key", {key, asked: a.asked});
+    say(key === "enter" ? "Approved" : "Denied");
+  } catch (e) { say(e.message, true); }
+  sigs = {};
+  tick();
+}
+async function always(a) {
+  if (!await confirmSheet("Always allow " + a.ask.label + "?", "Claude Code stops asking before it runs " + a.ask.label + " in " + a.ask.project
+      + ". The rule goes into that project's own settings, and this question is approved.", "Always allow")) return;
+  try { say((await api("agents/" + encodeURIComponent(a.id) + "/always", {asked: a.asked})).message); } catch (e) { say(e.message, true); }
+  sigs = {};
+  tick();
+}
+async function doFix(a, f) {
+  if (f.id === "restart" && !await confirmSheet("Restart from a summary?", "Haiku writes a summary of this session. Then the agent is stopped and a new one "
+      + "starts in the same folder with that summary. The old conversation stays on disk.", "Restart")) return;
+  say(f.id === "restart" ? "Writing a summary…" : "On it…");
+  try { say((await api("agents/" + encodeURIComponent(a.id) + "/fix", {kind: f.id})).message); } catch (e) { say(e.message, true); }
+  sigs = {};
+  tick();
+}
+function swipeable(el, right, left) {  // drag a card sideways: past a third of its width it answers
+  let x0 = null, y0 = 0, dx = 0, locked = false;
+  el.addEventListener("touchstart", e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; locked = false; }, {passive: true});
+  el.addEventListener("touchmove", e => {
+    if (x0 == null) return;
+    const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+    if (!locked) {
+      if (Math.abs(my) > 10 && Math.abs(my) > Math.abs(mx)) { x0 = null; return; }  // a scroll, not a swipe
+      if (Math.abs(mx) < 12) return;
+      locked = swiping = true;
+      el.style.transition = "none";
+    }
+    dx = mx;
+    el.style.transform = "translateX(" + dx + "px) rotate(" + (dx / 60) + "deg)";
+    el.classList.toggle("yes", dx > 50);
+    el.classList.toggle("no", dx < -50);
+  }, {passive: true});
+  const end = () => {
+    if (!locked) { x0 = null; return; }
+    const w = el.offsetWidth, go = x0 != null && Math.abs(dx) > w * 0.33;
+    el.style.transition = "";
+    el.style.transform = go ? "translateX(" + (dx > 0 ? w * 1.2 : -w * 1.2) + "px)" : "";
+    if (go) el.style.opacity = "0";
+    else el.classList.remove("yes", "no");
+    x0 = null; locked = false;
+    setTimeout(() => { swiping = false; if (go) (dx > 0 ? right : left)(); }, go ? 200 : 0);
+  };
+  el.addEventListener("touchend", end);
+  el.addEventListener("touchcancel", end);
+}
+function agentHead(a) {
+  const head = Object.assign($("a", "card-head"), {href: "#a/" + encodeURIComponent(a.id)}), t = $("div", "grow");
+  t.append($("div", "title", a.title || a.project), $("div", "meta", [a.title ? a.project : a.name, a.where].filter(Boolean).join(" · ")));
+  head.append(avatar(a.name, "", a.state), t, $("span", "when", ago(a.active)));
+  return head;
+}
+function showInbox() {
+  homeBar("#inbox");
+  const it = inboxItems(), can = info && info.level !== "view", full = info && info.level === "launch";
+  const sig = JSON.stringify([it.asks.map(a => [a.id, a.asked, a.ask, a.message, a.title, a.control]), it.stuck.map(a => [a.id, a.stuck, a.title]), it.rules, !info, can, full]);
+  if (swiping || (sigs.inbox === sig && main.dataset.view === "inbox")) return;
+  sigs.inbox = sig;
+  const nodes = [];
+  if (!info) nodes.push($("div", "skel short"), $("div", "skel"), $("div", "skel"));
+  else if (!it.asks.length && !it.stuck.length && !it.rules.length) {
+    const empty = $("div", "empty"), art = $("div", "art");
+    art.append(icon("check"));
+    empty.append(art, $("h2", "", "All clear"), $("p", "", "Questions from your agents, agents that look stuck and rules worth adding show up here."));
+    nodes.push(empty);
+  }
+  if (it.asks.length) {
+    const h = $("h2", "sec", "Questions"), low = it.asks.filter(a => can && a.control && a.ask && a.ask.risk === "low");
+    h.append($("span", "count", it.asks.length));
+    nodes.push(h);
+    if (low.length > 1) {
+      const all = button("btn block approve", "Approve the " + low.length + " low-risk ones", async () => {
+        all.disabled = true;
+        for (const a of low) await api("agents/" + encodeURIComponent(a.id) + "/key", {key: "enter", asked: a.asked}).catch(e => say(e.message, true));
+        say("Approved " + low.length);
+        sigs = {};
+        tick();
+      });
+      all.style.marginBottom = "10px";
+      nodes.push(all);
+    }
+    if (can && "ontouchstart" in window) nodes.push($("p", "hint", "Swipe right to approve, left to deny."));
+    for (const a of it.asks) {
+      const card = $("div", "card q needs"), body = $("div", "q-body");
+      body.append(...askBody(a));
+      card.append(agentHead(a), body);
+      if (can && a.control) {
+        const row = $("div", "q-actions");
+        row.append(button("btn deny", "Deny", () => answer(a, "escape")), button("btn approve", "Approve", () => answer(a, "enter")));
+        card.append(row);
+        if (full && a.ask && a.ask.can_always) {
+          const more = $("div", "q-more");
+          more.append(button("link", "Always allow " + a.ask.label + " here", () => always(a)));
+          card.append(more);
+        }
+        swipeable(card, () => answer(a, "enter"), () => answer(a, "escape"));
+      } else if (can) card.append($("p", "ask-note", "plexonator can't type into this agent's pane. Answer it at the computer."));
+      nodes.push(card);
+    }
+  }
+  if (it.stuck.length) {
+    const h = $("h2", "sec", "Looks stuck");
+    h.append($("span", "count", it.stuck.length));
+    nodes.push(h);
+    for (const a of it.stuck) {
+      const card = $("div", "card q"), w = $("div", "warn stuck");
+      w.append(icon("zap"), $("span", "", a.stuck.text));
+      card.append(agentHead(a), w);
+      if (can && a.control) {
+        const fixes = $("div", "fixes");
+        for (const f of a.stuck.fixes) if (f.id !== "restart" || full) fixes.append(button("chip", f.label, () => doFix(a, f)));
+        card.append(fixes);
+      }
+      nodes.push(card);
+    }
+  }
+  if (it.rules.length) {
+    const h = $("h2", "sec", "Rules worth adding");
+    h.append($("span", "count", it.rules.length));
+    nodes.push(h);
+    for (const r of it.rules) {
+      const card = $("div", "card q"), head = $("div", "rule-head"), pi = $("span", "pi"), text = $("p", "rule-text grow"), row = $("div", "q-actions");
+      pi.append(icon("shield"));
+      text.append("You approved ", $("b", "", r.label), " " + r.count + " times in a row in " + r.project + ". Stop asking?");
+      head.append(pi, text);
+      const decide = accept => async () => {
+        try { const d = await api("suggestions/" + r.id, {accept}); if (d.message) say(d.message); } catch (e) { say(e.message, true); }
+        sigs = {};
+        tick();
+      };
+      row.append(button("btn", "Not now", decide(false)), button("btn primary", "Always allow", decide(true)));
+      card.append(head, row);
+      nodes.push(card);
+    }
+  }
+  nodes.push($("div", "spacer"));
+  mount("inbox", nodes);
+}
+
+// ── tasks: prompts queued for agents ──
+function taskSheet(t) {
+  const rows = $("div", "rows"), facts = $("div", "group");
+  const row = (ic, label, detail, onclick, cls) => {
+    const r = button("rowbtn" + (cls ? " " + cls : ""), null, onclick), text = $("span", "grow", label);
+    if (detail) text.append($("small", "", detail));
+    r.append(icon(ic), text);
+    return r;
+  };
+  const kv = (k, v) => { if (!v) return; const r = $("div", "kv"); r.append($("span", "k", k), $("span", "v", v)); facts.append(r); };
+  kv("State", TASK_WORD[t.state] + (t.note ? " · " + t.note : ""));
+  kv("Agent", t.agent + " in " + t.project);
+  kv("After", t.after.map(x => x.title).join(", "));
+  kv("Check", t.check);
+  kv("Branch", t.branch);
+  const act = (name, done) => async () => {
+    try { await api("tasks/" + t.id + "/" + name, {}); say(done); } catch (e) { say(e.message, true); }
+    closeSheet();
+    sigs = {};
+    tick();
+  };
+  const agent = t.pid != null && info.agents.find(a => !a.sub && a.id === String(t.pid));
+  if (agent) rows.append(row("chat", "Open its agent", agent.title || agent.project, () => { closeSheet(); location.hash = "#a/" + encodeURIComponent(agent.id); }));
+  if (info.level === "launch") {
+    if (["queued", "starting", "running", "checking"].includes(t.state)) rows.append(row("close", "Cancel", t.state === "queued" ? "Take it off the queue" : "The agent keeps running: stop it from its own page", act("cancel", "Canceled")));
+    else rows.append(row("retry", "Run it again", "Back onto the queue", act("retry", "Queued again")));
+    rows.append(row("trash", "Delete", "Remove it from the board", act("delete", "Deleted"), "red"));
+  }
+  sheet([$("h2", "", t.title), $("div", "prompt-text", t.prompt), facts, rows]);
+}
+function showTasks() {
+  homeBar("#tasks");
+  const tasks = (info && info.tasks) || [];
+  const sig = JSON.stringify([tasks, !info, info && info.level]);
+  if (sigs.tasks === sig && main.dataset.view === "tasks") return;
+  sigs.tasks = sig;
+  const nodes = [], fab = Object.assign($("a", "fab up"), {href: "#task", onclick: () => { startFolder = ""; startTo = ""; }});
+  fab.append(icon("plus"), "New task");
+  if (!info) nodes.push($("div", "skel short"), $("div", "skel"), $("div", "skel"));
+  else if (!tasks.length) {
+    const empty = $("div", "empty"), art = $("div", "art");
+    art.append(icon("tasks"));
+    empty.append(art, $("h2", "", "No tasks yet"), $("p", "", "Queue work for your agents. Each task starts when its turn comes, can wait for another task, and can be checked by a command before it counts as done."));
+    if (info.launch) {
+      const start = Object.assign($("a", "btn primary"), {href: "#task", onclick: () => { startFolder = ""; startTo = ""; }});
+      start.append(icon("plus"), "Add a task");
+      empty.append(start);
+    }
+    nodes.push(empty);
+  } else {
+    const groups = [["Running", t => ["starting", "running", "checking"].includes(t.state)], ["Queued", t => t.state === "queued"],
+                    ["Finished", t => ["done", "failed", "canceled"].includes(t.state)]];
+    for (const [name, test] of groups) {
+      let list = tasks.filter(test);
+      if (!list.length) continue;
+      if (name === "Finished") list = list.sort((a, b) => (b.ended || 0) - (a.ended || 0)).slice(0, 20);
+      const h = $("h2", "sec", name);
+      h.append($("span", "count", list.length));
+      nodes.push(h);
+      for (const t of list) {
+        const card = button("card task " + t.state, null, () => taskSheet(t)), head = $("div", "task-head"), text = $("div", "grow"), st = $("span", "tstate");
+        st.append(icon(TASK_ICON[t.state]));
+        text.append($("div", "title", t.title), $("div", "meta", [t.agent, t.project, t.check && "check: " + t.check].filter(Boolean).join(" · ")));
+        if (t.note) text.append($("div", "note", t.note));
+        head.append(st, text, $("span", "when", ago(t.ended || t.started || t.made)));
+        card.append(head);
+        nodes.push(card);
+      }
+    }
+    if (info.launch) nodes.push($("div", "spacer"), fab);
+  }
+  mount("tasks", nodes);
 }
 
 function openSettings() {
@@ -882,6 +1300,18 @@ function openSettings() {
     }, toggle));
   } else if (!secure) {
     rows.append(row("bell", "Alerts", info.app ? "Open the app to turn alerts on." : "Alerts need the app address."));
+  }
+  if (info.level === "launch" && info.settings) {
+    const st = info.settings, set = async change => {
+      try { await api("settings", change); Object.assign(st, change); openSettings(); } catch (e) { say(e.message, true); }
+    };
+    const choices = ["auto", "off", ...st.reviewers];
+    rows.append(row("branch", "Own worktree for new agents", "Each works on a branch of its own, merged when you say so",
+                    () => set({worktrees: !st.worktrees}), $("span", "switch" + (st.worktrees ? " on" : ""))));
+    rows.append(row("spark", "Second opinion", st.review === "off" ? "Off" : st.review === "auto" ? "Another model reviews finished work"
+                    : st.review + " reviews finished work", () => set({review: choices[(choices.indexOf(st.review) + 1) % choices.length]}),
+                    $("span", "when", st.review)));
+    rows.append(row("tasks", "Tasks at once", "How many queued tasks run side by side", () => set({parallel: st.parallel % 5 + 1}), $("span", "when", st.parallel)));
   }
   if (installer) rows.append(row("download", "Install the app", "Adds plexonator to your home screen", () => { installer.prompt(); installer = null; closeSheet(); }));
   if (info.app && !secure) rows.append(row("open", "Open the app", "Pairs it for you", handoff, icon("right", "chev")));
@@ -951,6 +1381,7 @@ function agentMenu(a) {
     return r;
   };
   rows.append(row("edit", "Rename", a.named ? "Named by you" : "Named automatically from what you asked last", () => renameSheet(a)));
+  if (info.level === "launch" && a.key) rows.append(row("tasks", "Queue a task for it", "Typed into it when it is free", () => { closeSheet(); startTo = a.key; location.hash = "#task"; }));
   if (info.level === "launch") rows.append(row("close", "Stop agent", "Ends " + a.name + (a.where && a.where.startsWith("tmux") ? " and closes its pane" : ""), () => stopAgent(a), "red"));
   sheet([$("h2", "", a.title || a.project), $("p", "sheet-text", a.folder), rows]);
 }
@@ -985,7 +1416,7 @@ async function stopAgent(a) {
 }
 
 function showAgent(id) {
-  let current = null, tab = "chat", sig = "", infoSig = "", sent = [];
+  let current = null, tab = "chat", sig = "", infoSig = "", sent = [], changes = null, changesAt = 0, changesSig = "";
   const msgs = $("div", "msgs"), jump = button("jump", null, () => toBottom());
   jump.append(icon("arrowDown"));
   jump.ariaLabel = "Latest messages";
@@ -993,11 +1424,11 @@ function showAgent(id) {
 
   // header: back, agent, name and state; tabs below
   const face = $("span"), title = $("h1"), sub = $("div", "subtitle"), tabs = $("div", "tabs"), tabButtons = {};
-  for (const [k, label, ic] of [["chat", "Chat", "chat"], ["term", "Terminal", "terminal"], ["info", "Details", "info"]]) {
+  for (const [k, label, ic] of [["chat", "Chat", "chat"], ["term", "Terminal", "terminal"], ["diff", "Changes", "diff"], ["info", "Details", "info"]]) {
     const b = button("tab", null, () => {
       if (tab === k) return;
       tab = k;
-      sig = infoSig = "";
+      sig = infoSig = changesSig = "";
       draw(true);
       main.scrollTop = k === "chat" ? main.scrollHeight : 0;
     });
@@ -1007,6 +1438,7 @@ function showAgent(id) {
     tabs.append(b);
   }
   tabs.setAttribute("role", "tablist");
+  tabs.classList.add("four");
   const more = iconButton("more", "Agent menu", () => current && agentMenu(current));
   more.hidden = true;
   appbar([iconLink("back", "Back", "#"), face], [title, sub], [more], tabs);
@@ -1014,6 +1446,8 @@ function showAgent(id) {
   // the dock
   const ask = $("div", "ask"), askHead = $("div", "ask-head"), askText = $("p", "ask-text");
   askHead.append(icon("alert"), $("span", "", "Waiting for your answer"));
+  const askMore = $("div", "ask-body"), stuckBox = $("div", "stuckbox");
+  let askSig = "", stuckSig = "";
   const yes = button("btn approve", "Approve", () => key("enter", "Approved"));
   const no = button("btn deny", "Deny", () => key("escape", "Denied"));
   const up = button("key", null, () => key("up")), down = button("key", null, () => key("down"));
@@ -1022,7 +1456,7 @@ function showAgent(id) {
   const answer = $("div", "row"), pick = $("div", "pick");
   answer.append(no, yes);
   pick.append($("span", "grow", "Approve takes the highlighted option"), up, down);
-  ask.append(askHead, askText, answer, pick);
+  ask.append(askHead, askText, askMore, answer, pick);
 
   const keys = $("div", "keys"), keyButtons = [];
   for (const [k, label, ic] of [["up", "", "up"], ["down", "", "down"], ["enter", "Enter", "enter"], ["escape", "Esc", null]]) {
@@ -1183,22 +1617,154 @@ function showAgent(id) {
     main.scrollTop = scroll;
   }
 
+  // ── what it changed: the diff, the second opinion on it, and what to do with the work ──
+  const act = async (path, body, working) => {
+    if (working) say(working);
+    try { say((await api("agents/" + encodeURIComponent(id) + "/" + path, body || {})).message); } catch (e) { say(e.message, true); }
+    changesAt = 0;
+    tick();
+  };
+  function commentSheet(file, line) {
+    const n = line[2] || line[1], box = Object.assign($("textarea", "bigfield"), {placeholder: "What should change here?", rows: 3});
+    const go = button("btn block primary", "Send to " + current.name, async () => {
+      const text = box.value.replace(/\s+/g, " ").trim();
+      if (!text) return;
+      closeSheet();
+      if (await post("reply", {text: "About " + file.path + " line " + n + " (`" + line[3].trim().slice(0, 160) + "`): " + text})) say("Sent to the agent");
+    });
+    sheet([$("h2", "", file.path + ":" + n), $("pre", "quote", line[3]), box, go]);
+    box.focus();
+  }
+  function finishSheet(c) {
+    const rows = $("div", "rows"), row = (ic, label, detail, onclick, cls) => {
+      const r = button("rowbtn" + (cls ? " " + cls : ""), null, () => { closeSheet(); onclick(); }), t = $("span", "grow", label);
+      t.append($("small", "", detail));
+      r.append(icon(ic), t);
+      rows.append(r);
+    };
+    row("merge", "Merge into " + c.base, "The agent keeps running in its worktree", () => act("merge", {}, "Merging…"));
+    row("check", "Merge and finish", "Merges, stops the agent and removes its worktree", () => act("merge", {close: true}, "Merging…"));
+    row("open", "Open a pull request", "Pushes " + c.branch + " and opens it on GitHub", () => act("pr", {}, "Pushing…"));
+    row("trash", "Throw the work away", "Stops the agent and deletes its worktree and branch", async () => {
+      if (await confirmSheet("Throw this work away?", "Every change on " + c.branch + " is deleted, and the agent is stopped. This cannot be undone.", "Throw away", true)) act("discard");
+    }, "red");
+    sheet([$("h2", "", "Finish this work"), $("p", "sheet-text", c.branch + " → " + c.base), rows]);
+  }
+  function drawChanges(a) {
+    if (Date.now() - changesAt > 5000) {
+      changesAt = Date.now();
+      api("agents/" + encodeURIComponent(id) + "/changes").then(c => { changes = c; if (tab === "diff" && view && view.id === id) draw(); }).catch(() => {});
+    }
+    const c = changes, full = info && info.level === "launch", can = a.control && info && info.level !== "view";
+    const s = JSON.stringify([c, full, can]);
+    if (s === changesSig && main.dataset.view === "diff") return;
+    changesSig = s;
+    main.dataset.view = "diff";
+    const opened = new Set([...main.querySelectorAll("details.file")].filter(d => d.open).map(d => d.dataset.path));
+    const first = !main.querySelector("details.file");
+    const nodes = [];
+    if (!c) nodes.push($("div", "skel short"), $("div", "skel"), $("div", "skel"));
+    else if (!c.files.length) {
+      const empty = $("div", "empty"), art = $("div", "art");
+      art.append(icon("diff"));
+      empty.append(art, $("h2", "", "No changes"), $("p", "", c.none || (c.worktree ? "This agent's branch is the same as " + c.base + "." : "Nothing is changed in this folder since its last commit.")));
+      nodes.push(empty);
+    } else {
+      const sum = $("div", "sum");
+      if (c.worktree) sum.append($("span", "mono", c.branch), $("span", "to", "→"), $("span", "mono", c.base));
+      else sum.append($("span", "", "Uncommitted changes" + (c.branch ? " on " : "")), $("span", "mono", c.branch || ""));
+      sum.append($("span", "grow"), $("span", "plus", "+" + c.add), $("span", "minus", "−" + c.del));
+      nodes.push(sum);
+      const r = c.review;
+      if (r || (full && c.reviewer)) {
+        const box = $("div", "opinion"), head = $("div", "opinion-head");
+        head.append(icon("spark"), "Second opinion" + (r ? " · " + r.by : ""));
+        if (r && r.state === "done") head.append($("span", "when", r.stale ? "before the latest changes" : ago(r.at) === "now" ? "just now" : ago(r.at) + " ago"));
+        box.append(head);
+        if (!r) box.append($("p", "ask-note", c.reviewer + " can read this diff and report real problems."));
+        else if (r.state === "running") { const t = $("p", "ask-note"); t.append($("span", "spin"), " " + r.by + " is reading the diff…"); box.append(t); }
+        else if (r.state === "failed") box.append($("p", "ask-note", r.by + " gave no answer."));
+        else { const m = $("div", "msg bot"); m.append(...markdown(r.text)); box.append(m); }
+        const row = $("div", "q-actions");
+        if (full && c.reviewer && (!r || r.state !== "running")) row.append(button("btn", r ? "Ask again" : "Ask " + c.reviewer, () => act("review", {}, "Asking…")));
+        if (can && r && r.state === "done" && !/^no problems found/i.test(r.text.trim()))
+          row.append(button("btn primary", "Send to agent", async () => {
+            if (await post("reply", {text: "A second opinion (" + r.by + ") on your changes found these. Fix the ones that are real and say which you skipped: " + r.text.replace(/\s+/g, " ")})) say("Sent to the agent");
+          }));
+        if (row.childElementCount) box.append(row);
+        nodes.push(box);
+      }
+      if (can) nodes.push($("p", "hint", "Tap a line to tell the agent what to change there."));
+      if (!can) nodes.push($("div"));
+      nodes.at(-1).style.marginTop = "14px";
+      for (const f of c.files) {
+        const d = $("details", "file"), top = $("summary"), body = $("div", "hunks");
+        d.dataset.path = f.path;
+        d.open = first ? c.files.length <= 3 : opened.has(f.path);
+        top.append($("span", "grow", f.path), ...(f.status !== "changed" ? [$("span", "st", f.status)] : []), $("span", "plus", "+" + f.add), $("span", "minus", "−" + f.del));
+        for (const h of f.hunks) {
+          if (h.head) body.append($("div", "hunk-head", h.head));
+          for (const l of h.lines) {
+            const row = $("div", "dl " + (l[0] === "+" ? "add" : l[0] === "-" ? "del" : "ctx"));
+            row.append($("span", "n", l[2] || l[1]), $("span", "t", l[3]));
+            if (can) row.onclick = () => { if (!String(getSelection())) commentSheet(f, l); };
+            body.append(row);
+          }
+        }
+        if (!f.hunks.length) body.append($("p", "none", f.status === "binary" ? "A binary file" : "No lines to show"));
+        d.append(top, body);
+        nodes.push(d);
+      }
+      if (c.cut) nodes.push($("p", "none", "The diff is long: the rest is left out here."));
+      if (full && c.worktree) {
+        const end = $("div", "finish"), go = button("btn primary", null, () => finishSheet(c));
+        go.append(icon("merge"), "Merge or finish…");
+        end.append(go);
+        nodes.push(end);
+      }
+    }
+    const scroll = main.scrollTop;
+    main.replaceChildren(...nodes);
+    main.scrollTop = scroll;
+  }
+
   function draw(force) {
     const a = current;
     if (!a) return;
+    if (tab !== "diff") delete main.dataset.view;
     for (const k in tabButtons) { tabButtons[k].classList.toggle("on", k === tab); tabButtons[k].ariaSelected = String(k === tab); }
     const can = a.control && info && info.level !== "view";
     // a sent message shows until the log has it (or a minute passes)
     const said = (a.chat || []).filter(m => m.role === "you").slice(-5).map(m => m.text);
     sent = sent.filter(s => !said.includes(s.text) && Date.now() - s.at < 60000);
     if (tab === "chat") drawChat(a, force);
-    else { jump.hidden = true; if (tab === "term") drawTerm(a); else drawInfo(a); }
+    else { jump.hidden = true; if (tab === "term") drawTerm(a); else if (tab === "diff") drawChanges(a); else drawInfo(a); }
     askText.textContent = a.message || "The agent is asking something. The Terminal tab shows its options.";
+    askText.hidden = !!(a.ask && a.ask.tool);
+    const full = info && info.level === "launch", as = JSON.stringify([a.ask, a.asked, full]);
+    if (as !== askSig) {
+      askSig = as;
+      askMore.replaceChildren(...(a.ask && a.ask.tool ? askBody(a) : []));
+      if (full && a.ask && a.ask.can_always) askMore.append(button("link", "Always allow " + a.ask.label + " here", () => always(a)));
+      askMore.hidden = !askMore.childElementCount;
+      if (askMore.lastChild && askMore.lastChild.tagName === "BUTTON") askMore.lastChild.style.cssText = "display:block;margin:10px 0 0;padding:0";
+    }
+    const ss = JSON.stringify([a.stuck, full]);
+    if (ss !== stuckSig) {
+      stuckSig = ss;
+      const w = $("div", "warn stuck"), fixes = $("div", "fixes");
+      if (a.stuck) {
+        w.append(icon("zap"), $("span", "", a.stuck.text));
+        for (const f of a.stuck.fixes) if (f.id !== "restart" || full) fixes.append(button("chip", f.label, () => doFix(a, f)));
+      }
+      stuckBox.replaceChildren(w, fixes);
+    }
     ro.replaceChildren(icon("lock"), $("span", "", a.sub ? "Subagents take instructions from their main agent." : !a.control
       ? "plexonator can't type into this agent's pane." : "This phone can only watch. Pair it with plexonator --pair=reply to write."));
     stop.hidden = a.state !== "working";
     const parts = [];
-    if (can && a.state === "needs") parts.push(ask);
+    if (can && a.state === "needs" && (tab === "chat" || tab === "term")) parts.push(ask);
+    else if (can && a.stuck && tab === "chat") parts.push(stuckBox);
     if (can && tab === "term") parts.push(keys);
     parts.push(can ? composer : ro);
     if (dock.childNodes.length !== parts.length || parts.some((p, i) => dock.childNodes[i] !== p)) dock.replaceChildren(...parts);
@@ -1212,6 +1778,7 @@ function showAgent(id) {
   setDock(0);
   return {id, update(a) {
     current = a;
+    markSeen(a);
     face.replaceChildren(avatar(a.name, "md", a.state));
     title.textContent = a.sub || a.title || a.project;
     sub.replaceChildren($("span", "", [WORD[a.state], a.sub ? a.title : a.title ? a.project : a.name].filter(Boolean).join(" · ")));
@@ -1229,21 +1796,40 @@ function showAgent(id) {
   }};
 }
 
-// ── starting an agent ──
-function showLaunch() {
-  const options = (info && info.launch) || {agents: [], recent: [], home: "~"};
-  let agent = options.agents[0], folder = "";
-  appbar([iconLink("close", "Cancel", "#")], [$("h1", "", "New agent"), $("div", "subtitle", info ? "On " + info.host : "")], []);
+// ── starting an agent now, or queueing a task for later: one form ──
+function showCompose(mode) {
+  const options = (info && info.launch) || {agents: [], recent: [], home: "~"}, st = (info && info.settings) || {worktrees: true};
+  let agent = options.agents[0], folder = "", repo = false, own = st.worktrees, to = mode === "task" ? startTo : "";
+  const after = new Set(), tabs = $("div", "tabs"), tabButtons = {};
+  for (const [k, text, ic] of [["new", "Start now", "play"], ["task", "Add to queue", "tasks"]]) {
+    const b = button("tab", null, () => { if (mode !== k) { mode = k; history.replaceState(null, "", "#" + k); layout(); } });
+    b.append(icon(ic), $("span", "", text));
+    tabButtons[k] = b;
+    tabs.append(b);
+  }
+  const heading = $("h1"), back = iconLink("close", "Cancel", "#");
+  appbar([back], [heading, $("div", "subtitle", info ? "On " + info.host : "")], [], tabs);
+  const prompt = Object.assign($("textarea", "bigfield"), {ariaLabel: "What should it do?", rows: 4});
   const agents = $("div", "opts"), recent = $("div", "chips"), dirs = $("div", "rows"), path = $("span", "p");
-  const parent = iconButton("parent", "Parent folder", null);
-  const where = $("div", "pathcard");
+  const parent = iconButton("parent", "Parent folder", null), where = $("div", "pathcard");
   where.append(icon("folder", "accent"), path, parent);
-  const go = button("btn primary block", null, start), box = $("textarea"), field = $("div", "field prompt");
+  const tree = button("optrow", null, () => { own = !own; treeSwitch.classList.toggle("on", own); tree.ariaPressed = String(own); });
+  const treeSwitch = $("span", "switch" + (own ? " on" : "")), treeText = $("span", "grow");
+  treeText.append($("b", "", "Its own worktree"), $("span", "", "Works on a branch of its own. You review and merge it when it is done."));
+  tree.append(icon("branch"), treeText, treeSwitch);
+  tree.ariaPressed = String(own);
+  const give = $("div", "chips"), afterBox = $("div", "chips wrap");
+  const check = Object.assign($("input", "textin"), {placeholder: "npm test", ariaLabel: "Check command", autocapitalize: "off", autocomplete: "off", spellcheck: false});
+  const checks = $("div", "chips wrap");
+  checks.style.marginTop = "8px";
+  const go = button("btn primary block", null, submit);
   const label = () => {
-    const name = folder.replace(/\/$/, "").split("/").pop() || folder;
-    go.replaceChildren("Start " + (agent || "agent"), ...(folder ? [$("span", "sub", "in " + name)] : []));
-    go.disabled = !agent || !folder;
+    const name = folder.replace(/\/$/, "").split("/").pop() || folder, target = mode === "task" && to;
+    if (mode === "task") go.replaceChildren(icon("plus"), "Add to queue");
+    else go.replaceChildren("Start " + (agent || "agent"), ...(folder ? [$("span", "sub", "in " + name)] : []));
+    go.disabled = (mode === "task" && !prompt.value.trim()) || (!target && (!agent || !folder));
   };
+  prompt.oninput = () => { prompt.style.height = "auto"; prompt.style.height = Math.max(108, prompt.scrollHeight + 2) + "px"; label(); };
   for (const name of options.agents) {
     const opt = button("opt" + (name === agent ? " on" : ""), null, () => {
       agent = name;
@@ -1254,11 +1840,26 @@ function showLaunch() {
     opt.append(avatar(name, "sm"), name);
     agents.append(opt);
   }
-  async function browse(to, fallback = true) {
+  const pick = (box, chip, on) => { chip.classList.toggle("on", on); chip.ariaPressed = String(on); return chip; };
+  const giveChip = (key, node) => {
+    const chip = button("chip", null, () => { to = key; for (const c of give.children) pick(give, c, c === chip); layout(); });
+    chip.append(...node);
+    give.append(pick(give, chip, to === key));
+  };
+  giveChip("", [icon("plus"), "A new agent"]);
+  for (const a of (info ? info.agents : []).filter(a => !a.sub && a.key && a.control))
+    giveChip(a.key, [avatar(a.name, "xs"), (a.title || a.project).slice(0, 28)]);
+  if (to && ![...give.children].some(c => c.classList.contains("on"))) { to = ""; pick(give, give.firstChild, true); }
+  for (const t of ((info && info.tasks) || []).filter(t => ["queued", "starting", "running", "checking"].includes(t.state))) {
+    const chip = button("chip", t.title.slice(0, 32), () => { after.has(t.id) ? after.delete(t.id) : after.add(t.id); pick(afterBox, chip, after.has(t.id)); });
+    afterBox.append(pick(afterBox, chip, false));
+  }
+  async function browse(dest, fallback = true) {
     dirs.classList.add("loading");
     try {
-      const d = await api("folders", {path: to});
+      const d = await api("folders", {path: dest});
       folder = d.path;
+      repo = d.repo;
       path.textContent = home(d.path);
       parent.disabled = !d.parent;
       parent.onclick = () => browse(d.parent);
@@ -1268,7 +1869,8 @@ function showLaunch() {
         return r;
       }) : [$("p", "none", "No folders in here")]));
       for (const c of recent.children) c.classList.toggle("on", c.title === d.path);
-      label();
+      checks.replaceChildren(...(d.checks || []).map(text => button("chip", text, () => { check.value = check.value === text ? "" : text; })));
+      layout();
     } catch (e) {
       say(e.message, true);
       if (fallback) browse(options.home, false);  // a folder that is gone: start from home instead
@@ -1282,34 +1884,48 @@ function showLaunch() {
     chip.append(icon("folder"), f.split("/").pop() || f);
     recent.append(chip);
   }
-  const heading = text => $("div", "label", text);
-  main.replaceChildren(
-    ...(options.agents.length ? [] : [$("p", "warn", "None of the agents in this computer's settings is installed.")]),
-    heading("Agent"), agents,
-    ...(options.recent.length ? [heading("Where your agents work"), recent] : []),
-    heading("Folder"), where, dirs, $("div", "spacer"));
-  browse(startFolder || options.recent[0] || options.home);
-
-  Object.assign(box, {rows: 1, placeholder: "What should it do? (optional)", enterKeyHint: "go", ariaLabel: "First prompt"});
-  box.oninput = () => { box.style.height = "auto"; box.style.height = box.scrollHeight + "px"; setDock(); };
-  box.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); start(); } };
-  async function start() {
+  const title = text => $("div", "label", text);
+  function layout() {  // the fields this mode needs, in the order you fill them
+    const task = mode === "task", target = task && to, keep = main.scrollTop;
+    heading.textContent = task ? "New task" : "New agent";
+    back.href = task ? "#tasks" : "#";
+    for (const k in tabButtons) tabButtons[k].classList.toggle("on", k === mode);
+    prompt.placeholder = task ? "What should be done? Say it or type it." : "What should it do? (optional)";
+    const nodes = [...(options.agents.length ? [] : [$("p", "warn", "None of the agents in this computer's settings is installed.")]), prompt];
+    if (task && give.childElementCount > 1) nodes.push(title("Give it to"), give);
+    if (!target) nodes.push(title("Agent"), agents);
+    if (task && afterBox.childElementCount) nodes.push(title("Start after"), afterBox);
+    if (task) nodes.push(title("Done when this passes (optional)"), check, checks);
+    if (!target) {
+      if (options.recent.length) nodes.push(title("Where your agents work"), recent);
+      nodes.push(title("Folder"), where, ...(repo ? [tree] : []), dirs);
+    }
+    nodes.push($("div", "spacer"));
+    main.replaceChildren(...nodes);
+    main.scrollTop = keep;
+    label();
+  }
+  async function submit() {
     if (go.disabled) return;
+    const task = mode === "task", text = prompt.value.trim();
     go.disabled = true;
-    go.replaceChildren($("span", "spin"), "Starting " + agent);
+    go.replaceChildren($("span", "spin"), task ? "Adding" : "Starting " + agent);
     try {
-      const r = await api("launch", {folder, agent, prompt: box.value.replace(/\s*\n\s*/g, " ").trim()});
-      say(r.message);
-      startFolder = "";
-      location.hash = "";
+      if (task) {
+        await api("tasks", {prompt: text, folder, agent, to, after: [...after], check: check.value.trim(), worktree: own && repo});
+        say("Added to the queue");
+      } else say((await api("launch", {folder, agent, prompt: text.replace(/\s*\n\s*/g, " "), worktree: own && repo})).message);
+      startFolder = startTo = "";
+      sigs = {};
+      location.hash = task ? "#tasks" : "";
     } catch (e) {
       say(e.message, true);
       label();
     }
   }
-  field.append(box);
-  label();
-  dock.replaceChildren(field, go);
+  layout();
+  browse(startFolder || options.recent[0] || options.home);
+  dock.replaceChildren(go);
   setDock();
 }
 
@@ -1320,24 +1936,43 @@ function route() {
   onSheetClose = null;
   closeSheet();
   const hash = location.hash;
+  dock.className = "";
+  delete main.dataset.view;
+  sigs = {};
   if (!paired) showPair();
   else if (hash.startsWith("#a/")) view = showAgent(decodeURIComponent(hash.slice(3)));
-  else if (hash === "#new") showLaunch();
-  else showList();
+  else if (hash === "#new" || hash === "#task") showCompose(hash.slice(1));
+  else showHome();
   enter();
   renderBanner();
   tick();
 }
 
+const HOME = {"": showList, "#": showList, "#inbox": showInbox, "#tasks": showTasks};
+const showHome = () => (HOME[location.hash] || showList)();
+const atHome = () => !view && (location.hash in HOME);
+let finished = {}, wasStuck = {};  // agent id -> when it finished (its digest follows a few seconds later); who looked stuck at the last poll
 function notice(agents) {
   const now = Object.fromEntries(agents.filter(a => !a.sub).map(a => [a.id, a.state]));
-  for (const a of before ? agents : []) {
-    if (a.sub || before[a.id] === a.state || !["needs", "done"].includes(a.state)) continue;
-    if (a.state === "needs" && navigator.vibrate) navigator.vibrate(200);
-    if (document.hidden && secure && localStorage.alerts === "on" && window.Notification && Notification.permission === "granted")
-      navigator.serviceWorker.ready.then(reg => reg.showNotification(a.name + (a.state === "needs" ? " needs you" : " is done"),
-        {body: a.project + (a.message ? " · " + a.message : a.title ? " · " + a.title : ""), tag: String(a.id), icon: "/icon-192.png"}));
+  const alerts = document.hidden && secure && localStorage.alerts === "on" && window.Notification && Notification.permission === "granted";
+  const show = (a, title, body) => alerts && navigator.serviceWorker.ready.then(reg => reg.showNotification(title, {body, tag: String(a.id), icon: "/icon-192.png"}));
+  const name = a => a.title || a.name + " in " + a.project;
+  for (const a of before ? agents.filter(a => !a.sub) : []) {
+    const changed = before[a.id] !== a.state, last = (a.news || []).at(-1);
+    if (changed && a.state === "needs") {
+      if (navigator.vibrate) navigator.vibrate(200);
+      show(a, name(a) + " needs you", a.ask && a.ask.tool ? a.ask.tool + ": " + (a.ask.text || "").slice(0, 140) : a.message || a.project);
+    }
+    if (changed && a.state === "done") finished[a.id] = Date.now();
+    // "done" waits for the digest of the turn, at most 15 seconds
+    if (finished[a.id] && ((last && last.at * 1000 > finished[a.id] - 8000) || Date.now() - finished[a.id] > 15000 || a.state !== "done")) {
+      const fresh = last && last.at * 1000 > finished[a.id] - 8000;
+      delete finished[a.id];
+      if (a.state === "done") show(a, name(a) + " is done", fresh && last.text ? [last.text, last.tests && "Tests " + last.tests].filter(Boolean).join(" · ") : a.project);
+    }
+    if (a.stuck && a.state !== "needs" && !wasStuck[a.id]) show(a, name(a) + " looks stuck", a.stuck.text);
   }
+  wasStuck = Object.fromEntries(agents.map(a => [a.id, !!a.stuck]));
   before = now;
 }
 
@@ -1356,11 +1991,11 @@ async function tick() {
           return null;
         });
         if (data && view === open) open.update(data);
-      } else if (!location.hash) showList();
+      } else if (atHome()) showHome();
     } catch (e) {
       if (e.network) failures++;
       else if (e.message) say(e.message, true);
-      if (paired && !view && !location.hash) showList();
+      if (paired && atHome()) showHome();
     }
     renderBanner();
   }
@@ -1368,7 +2003,7 @@ async function tick() {
 }
 
 if (secure && navigator.serviceWorker) navigator.serviceWorker.register("/sw.js").catch(() => {});
-window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installer = e; if (paired && !location.hash) showList(); });
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installer = e; if (paired && atHome()) showHome(); });
 window.addEventListener("appinstalled", () => { installer = null; });
 window.addEventListener("hashchange", route);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });

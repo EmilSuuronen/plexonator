@@ -37,6 +37,23 @@ The installer puts a self-contained build in `~/.local/share/plexonator` and a `
 - **System panel.** CPU, memory, swap, disk, network, and what your agents add up to.
 - **From your phone.** Over SSH the dashboard switches to a phone layout below 64 columns. `plexonator --serve`
   adds a web page for other devices: see the agents, answer them, reply, and start new ones. See below.
+- **Task board.** Press `t` (or the Tasks tab on the phone) to queue prompts. Each task starts an agent when a slot is
+  free, or goes to an agent that already runs. A task can wait for another one, and can name a command (`npm test`)
+  that must pass before it counts as done: a failing check goes back to the agent, twice.
+- **A worktree per agent.** A new agent in a git repository works in `.plexonator/worktrees/<name>` on a branch
+  `plex/<name>`. Its Changes view shows the diff; from there you merge it, open a pull request, or throw it away.
+  On the phone, tap a line of the diff to tell the agent what to change there.
+- **Second opinion.** When an agent finishes a turn, another installed tool (Codex, Gemini or Claude, never the
+  agent's own) reads its diff and reports real problems. One tap sends them back to the agent.
+- **Inbox.** The phone lists every pending question with the tool and command it is about. Swipe to answer,
+  approve all low-risk ones at once.
+- **Rules from your answers.** Approve the same harmless command five times in a row in a repository and plexonator
+  offers to always allow it there (`l` on the dashboard). It writes the rule to that repository's
+  `.claude/settings.local.json`. Pushes, deletes and the like are never offered.
+- **Stuck agents.** A `ϟ` marks an agent that repeats a failing command, fails every call, went quiet, or has a
+  nearly full context. Fixes: tell it to step back, interrupt, compact, or restart it from a summary.
+- **While you were away.** Each finished turn gets a short digest: what was done, files touched, commits, whether
+  the tests passed. The phone shows the ones you have not seen.
 - **Themes and settings.** Press `s`; changes apply live and are saved.
 
 | Key | Does |
@@ -47,6 +64,10 @@ The installer puts a self-contained build in `~/.local/share/plexonator` and a `
 | `a` | start a new agent (needs Replies on) |
 | `p` | QR code to pair a phone (needs Phone on) |
 | `y` `n` `r` | in the details: approve, deny, reply (needs Replies on) |
+| `t` | the task board: `a` add, `c` cancel, `r` run again, `d` delete |
+| `l` | rules worth adding: `y` always allow, `n` not now |
+| `d` `f` `A` | in the details: changes, fix a stuck agent, always allow the question |
+| `n` `x` | rename or stop the selected agent |
 | `s` | settings |
 | `q` | quit |
 
@@ -115,6 +136,9 @@ How it is kept safe, and what that means for you:
   agents named in your settings, never another command. The prompt is typed into the agent, not run by a shell.
 - A new Claude in a folder it has not seen first asks whether you trust it. plexonator never answers that
   for you: open the agent, read the question, pick with ↑ ↓ and press Enter.
+- Session names, turn digests and restart summaries are written by `claude -p --model haiku` on your own Claude
+  account, from the recent text of that session. A second opinion sends the diff to the reviewer tool you have
+  installed. Set `review=off` to stop the reviews. Lines posted to `notify_url` carry the project name only.
 - Every reply, key press and start is written to `~/.cache/plexonator/remote.log` with the device's name.
 - Alerts: phone browsers allow page alerts only on https, which the Tailscale address is not, so for
   alerts set `notify_url`, for example to an

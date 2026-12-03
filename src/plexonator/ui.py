@@ -15,10 +15,12 @@ from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Input, Label, Static
 
-from . import config
+from . import board, config, learn, work
 from .agents import Watcher, press, rename
+from .brain import Brain, fix, start_agent, tell
 from .config import DEFAULTS, HOME, load_json, save_json
-from .demo import demo_system
+from .demo import DEMO_CHANGES, DEMO_REVIEW, DEMO_SUGGESTIONS, DEMO_TASKS, demo_system
+from .health import FIXES
 from .fmt import STATES, bar, ctx_pct, detail_text, dur, human, spark
 from .mux import jump, send, spawn, stop
 from .tokens import SOURCES, codex_limits, totals
@@ -49,7 +51,7 @@ class Choice(Static, can_focus=True):
 
     def render(self):
         v = self.value
-        text = ("on" if v else "off") if isinstance(v, bool) else f"{v}s" if isinstance(v, int) else v
+        text = ("on" if v else "off") if isinstance(v, bool) else f"{v}s" if self.id == "set-refresh" else str(v)
         return f"{'▸' if self.has_focus else ' '} {self.label:<10}[dim]◀[/] [b]{text}[/] [dim]▶[/]"
 
     def on_focus(self):
@@ -80,6 +82,9 @@ class Settings(ModalScreen):
             yield Choice("Logo", [True, False], cfg["logo"], id="set-logo")
             yield Choice("Replies", [False, True], cfg["replies"], id="set-replies")  # lets y, n and r type into panes
             yield Choice("Phone", [False, True], cfg["phone"], id="set-phone")  # serve the phone page from here
+            yield Choice("Worktrees", [True, False], cfg["worktrees"], id="set-worktrees")  # a new agent works on a branch of its own
+            yield Choice("Review", ["auto", "off", *board.REVIEWERS], cfg["review"], id="set-review")  # who gives the second opinion
+            yield Choice("Parallel", [1, 2, 3, 4, 5], cfg["parallel"], id="set-parallel")  # queued tasks running at once
             yield Label("  Agent process names (comma separated)")
             yield Input(cfg["agents"], id="set-agents")
             yield Label("[dim]↑↓ move · ←→, enter or tap to change · esc close and save[/]")
@@ -159,22 +164,30 @@ class PairPhone(ModalScreen):
 
 
 class NewAgent(ModalScreen):
-    """Agent, folder and first prompt for a new agent. Dismisses with (folder, agent, prompt), or None."""
+    """Agent, folder and prompt for a new agent, or for a task on the queue (task=True: also what it follows and the
+    command that must pass). Dismisses with {folder, agent, prompt, worktree, check, after}, or None."""
     BINDINGS = [("escape", "dismiss", "Cancel")]
 
-    def __init__(self, folder, agents):
+    def __init__(self, folder, agents, task=False, after=()):
         super().__init__()
-        self.folder, self.agents = folder, agents
+        self.folder, self.agents, self.queue = folder, agents, task
+        self.after = [("", "nothing"), *after]  # (task id, title)
 
     def compose(self):
         with Vertical(id="dialog"):
-            yield Label("[b]NEW AGENT[/]  [dim]opens in a new cmux tab or tmux window[/]")
+            yield Label("[b]NEW TASK[/]  [dim]starts when its turn comes[/]" if self.queue else
+                        "[b]NEW AGENT[/]  [dim]opens in a new cmux tab or tmux window[/]")
             yield Choice("Agent", self.agents, self.agents[0], id="new-agent")
+            yield Choice("Worktree", [True, False], bool(self.app.cfg["worktrees"]), id="new-worktree")
+            if self.queue:
+                yield Choice("After", [title[:40] for _, title in self.after], self.after[0][1], id="new-after")
+                yield Label("  Done when this command passes [dim](optional)[/]")
+                yield Input(id="new-check", placeholder="npm test")
             yield Label("  Folder")
             yield Input(self.folder, id="new-folder")
-            yield Label("  First prompt [dim](optional)[/]")
+            yield Label("  What to do" if self.queue else "  First prompt [dim](optional)[/]")
             yield Input(id="new-prompt")
-            yield Label("[dim]enter start · esc cancel[/]")
+            yield Label(f"[dim]enter {'add' if self.queue else 'start'} · esc cancel[/]")
         yield Footer()
 
     def on_mount(self):
@@ -184,15 +197,243 @@ class NewAgent(ModalScreen):
         pass  # Choice reports each step; nothing to preview here
 
     def on_input_submitted(self, event):
-        if event.input.id == "new-folder":
+        if event.input.id != "new-prompt":
             return self.query_one("#new-prompt", Input).focus()
-        self.dismiss((self.query_one("#new-folder", Input).value, self.query_one(Choice).value, event.value))
+        if self.queue and not event.value.strip():
+            return self.notify("Say what the task is.", severity="warning")
+        self.dismiss({"folder": self.query_one("#new-folder", Input).value, "agent": self.query_one("#new-agent", Choice).value,
+                      "prompt": event.value, "worktree": self.query_one("#new-worktree", Choice).value,
+                      "check": self.query_one("#new-check", Input).value if self.queue else "",
+                      "after": self.after[self.query_one("#new-after", Choice).index][0] if self.queue else ""})
+
+
+class Pick(ModalScreen):
+    """A short list to choose from with the number keys. Dismisses with the chosen key, or None."""
+    BINDINGS = [("escape", "dismiss", "Cancel")]
+
+    def __init__(self, title, options):
+        super().__init__()
+        self.title, self.options = title, options  # [(key, label)]
+
+    def compose(self):
+        with Vertical(id="dialog"):
+            yield Label(Content.from_markup("[b]$t[/]", t=self.title))
+            for n, (_, label) in enumerate(self.options, 1):
+                yield Label(f"[b $accent]{n}[/]  {label}")
+            yield Label("[dim]press its number · esc cancel[/]")
+        yield Footer()
+
+    def on_key(self, event):
+        if event.key.isdigit() and 0 < int(event.key) <= len(self.options):
+            self.dismiss(self.options[int(event.key) - 1][0])
+
+
+class Changes(ModalScreen):
+    """What one agent changed, the second opinion on it, and what to do with the work."""
+    BINDINGS = [("escape", "dismiss", "Close"), ("m", "finish('merge')", "Merge"), ("f", "finish('finish')", "Merge and finish"),
+                ("p", "finish('pr')", "Pull request"), ("o", "opinion", "Second opinion"), ("s", "send", "Send it to the agent"),
+                ("x", "finish('discard')", "Throw away")]
+
+    def __init__(self, row_id):
+        super().__init__()
+        self.row_id, self.found, self.review = row_id, None, None
+
+    def compose(self):
+        with VerticalScroll(id="detail"):
+            yield Static(id="detail-body")
+        yield Footer()
+
+    def on_mount(self):
+        self.query_one("#detail").border_title = "CHANGES"
+        self.load()
+        self.set_interval(5, self.load)
+
+    def row(self):
+        return next((r for r in self.app.rows if r["id"] == self.row_id), None)
+
+    def load(self):
+        r = self.row()
+        if not r:
+            return
+
+        def read():  # git can take a moment on a large checkout: not on the UI thread
+            if self.app.demo:
+                found, review = (DEMO_CHANGES, DEMO_REVIEW) if r.get("tree") else ({"files": []}, None)
+            else:
+                found = work.changes(r["cwd"]) or {"files": [], "none": "This folder is not in a git repository."}
+                review = load_json(board.reviews_file(), {}).get(work.root(r["cwd"]))
+            self.app.call_from_thread(self.show, found, review)
+        threading.Thread(target=read, daemon=True).start()
+
+    def show(self, found, review):
+        self.found, self.review = found, review
+        out = Text()
+        if not found["files"]:
+            out.append(found.get("none") or "No changes.", "dim")
+        else:
+            out.append(f"{found['branch']} → {found['base']}" if found.get("worktree") else f"Uncommitted changes on {found.get('branch') or '?'}", "bold")
+            out.append(f"   +{found['add']}", "green")
+            out.append(f" -{found['del']}\n", "red")
+        if review:
+            stale = " (before the latest changes)" if review.get("hash") != found.get("hash") else ""
+            out.append(f"\nSECOND OPINION · {review['by']}{stale}\n", "bold magenta")
+            out.append({"running": "Reading the diff…", "failed": "No answer."}.get(review.get("state"), review.get("text", "")) + "\n")
+        for f in found["files"]:
+            out.append(f"\n{f['path']}", "bold")
+            out.append(f"  {'' if f['status'] == 'changed' else f['status'] + ' '}+{f['add']} -{f['del']}\n", "dim")
+            for h in f["hunks"]:
+                if h["head"]:
+                    out.append(f"      {h['head']}\n", "dim")
+                for kind, old, new, text in h["lines"]:
+                    out.append(f"{new or old:>5} {kind} {text}\n", {"+": "green", "-": "red"}.get(kind, ""))
+        if found.get("cut"):
+            out.append("\nThe diff is long: the rest is left out here.\n", "dim")
+        self.query_one("#detail-body", Static).update(out)
+
+    def allowed(self, r):
+        if not self.app.cfg["replies"]:
+            self.notify("This needs Replies on: esc, esc, then s.", severity="warning")
+        elif self.app.demo:
+            self.notify("Not in the demo.", severity="warning")
+        else:
+            return r
+
+    def background(self, job):
+        def run():
+            ok, message = job()
+            self.app.call_from_thread(self.app.notify, message, severity="information" if ok else "error", timeout=8)
+            self.app.call_from_thread(self.load)
+        threading.Thread(target=run, daemon=True).start()
+
+    def action_finish(self, how):
+        r = self.allowed(self.row())
+        if not r:
+            return
+        if how != "pr" and not (self.found or {}).get("worktree"):
+            return self.notify("This agent has no worktree of its own: commit and merge its work by hand.", severity="warning")
+        title, f = r["title"] or os.path.basename(r["cwd"]), self.found or {}
+
+        def merge(close):
+            ok, message = work.merge(r["cwd"], title)
+            if ok and close:
+                stop(r)
+                work.remove(r["cwd"])
+                message += " The agent is stopped and its worktree removed."
+            return ok, message
+
+        def discard():
+            ok = stop(r) and work.remove(r["cwd"])
+            return ok, "Its work is thrown away." if ok else "Could not remove it."
+        job, question, detail = {
+            "merge": (lambda: merge(False), f"Merge into {f.get('base')}?", "The agent keeps running in its worktree."),
+            "finish": (lambda: merge(True), f"Merge into {f.get('base')} and finish?", "The agent is stopped and its worktree removed."),
+            "pr": (lambda: work.pull_request(r["cwd"], title), "Open a pull request?", f"Pushes {f.get('branch')} and opens it on GitHub."),
+            "discard": (discard, "Throw this work away?", f"Every change on {f.get('branch')} is deleted and the agent stopped. This cannot be undone."),
+        }[how]
+        self.app.push_screen(Confirm(question, detail), lambda yes: yes and (self.background(job), how in ("finish", "discard") and self.dismiss()))
+
+    def action_opinion(self):
+        r = self.allowed(self.row())
+        if r:
+            cfg = {**self.app.cfg, "review": self.app.cfg["review"] if self.app.cfg["review"] != "off" else "auto"}
+            self.notify("Asked for a second opinion.")
+            self.background(lambda: (True, "The second opinion is in.") if self.app.brain.second_opinion(r, cfg, "", True)
+                            else (False, "No reviewer is installed, or there is nothing to review."))
+
+    def action_send(self):
+        r, review = self.allowed(self.row()), self.review or {}
+        if r and review.get("state") == "done" and review.get("text"):
+            ok = tell(r, f"A second opinion ({review['by']}) on your changes found these. Fix the ones that are real and say which you skipped: {review['text']}")
+            self.notify("Sent to the agent." if ok else "Could not type into its pane.", severity="information" if ok else "error")
+        elif r:
+            self.notify("There is no second opinion to send yet: press o.", severity="warning")
+
+
+class Tasks(ModalScreen):
+    """The task board: what is queued, running and finished."""
+    BINDINGS = [("escape", "dismiss", "Close"), ("a", "add", "Add task"), ("c", "act('cancel')", "Cancel task"),
+                ("r", "act('retry')", "Run again"), ("d", "act('delete')", "Delete")]
+
+    def compose(self):
+        with Vertical(id="board"):
+            yield DataTable(id="tasks", cursor_type="row", zebra_stripes=True)
+        yield Footer()
+
+    def on_mount(self):
+        self.query_one("#board").border_title = "TASKS"
+        self.query_one("#tasks", DataTable).add_columns("STATE", "TASK", "AGENT", "PROJECT", "NOTE")
+        self.show()
+        self.set_interval(2, self.show)
+
+    def show(self):
+        self.tasks = self.app.tasks()
+        table = self.query_one("#tasks", DataTable)
+        cursor = table.cursor_row
+        table.clear()
+        order = {"starting": 0, "running": 0, "checking": 0, "queued": 1}
+        self.tasks.sort(key=lambda t: (order.get(t["state"], 2), -(t.get("ended") or 0)))
+        style = {"running": "green", "starting": "green", "checking": "green", "failed": "red", "done": "blue", "canceled": "dim"}
+        for t in self.tasks:
+            table.add_row(Text(board.STATE_WORD[t["state"]], style=style.get(t["state"], "")), Text(t["title"][:50]), t["agent"], t["project"][:16],
+                          Text((t["note"] or (f"check: {t['check']}" if t["check"] else ""))[:36], style="dim"))
+        table.move_cursor(row=cursor)
+        self.query_one("#board").border_subtitle = "a add · c cancel · r run again · d delete · esc close" if self.tasks else "No tasks yet: press a to queue one"
+
+    def action_add(self):
+        self.app.action_new(task=True)
+
+    def action_act(self, action):
+        row = self.query_one("#tasks", DataTable).cursor_row
+        if self.app.demo or row >= len(self.tasks):
+            return
+        if not board.act(self.tasks[row]["id"], action):
+            self.notify("That task can no longer be changed that way.", severity="warning")
+        self.show()
+
+
+class Rules(ModalScreen):
+    """Permission rules worth adding: what you approved many times in a row."""
+    BINDINGS = [("escape", "dismiss", "Close"), ("y", "decide(True)", "Always allow"), ("n", "decide(False)", "Not now")]
+
+    def compose(self):
+        with Vertical(id="board"):
+            yield DataTable(id="rules", cursor_type="row", zebra_stripes=True)
+        yield Footer()
+
+    def on_mount(self):
+        self.query_one("#board").border_title = "RULES WORTH ADDING"
+        self.query_one("#rules", DataTable).add_columns("YOU APPROVED", "TIMES IN A ROW", "IN")
+        self.show()
+
+    def show(self):
+        self.found = DEMO_SUGGESTIONS if self.app.demo else learn.suggestions()
+        self.app.rules_at = 0
+        table = self.query_one("#rules", DataTable)
+        table.clear()
+        for x in self.found:
+            table.add_row(Text(x["label"], style="bold"), str(x["count"]), x["repo"].replace(str(HOME), "~", 1))
+        self.query_one("#board").border_subtitle = "y stop asking for it there · n not now · esc close" if self.found else \
+            "Nothing yet: approve the same harmless command five times in a row and it shows up here"
+
+    def action_decide(self, yes):
+        row = self.query_one("#rules", DataTable).cursor_row
+        if self.app.demo or row >= len(self.found):
+            return
+        x = self.found[row]
+        if not yes:
+            learn.dismiss(x["repo"], x["rule"])
+        elif learn.accept(x["repo"], x["rule"]):
+            self.notify(f"{x['label']} is now always allowed in {x['project']}.")
+        else:
+            self.notify("That repository's Claude settings file is not valid JSON, so it was left alone.", severity="error")
+        self.show()
 
 
 class Detail(ModalScreen):
     """Everything we know about one agent or subagent. Follows it by row id while open."""
     BINDINGS = [("escape", "close", "Close"), Binding("enter", "close", "Close", show=False), ("g", "jump", "Go to pane"),
-                ("y", "answer(True)", "Approve"), ("n", "answer(False)", "Deny"), ("r", "reply", "Reply")]
+                ("y", "answer(True)", "Approve"), ("n", "answer(False)", "Deny"), ("r", "reply", "Reply"),
+                ("d", "changes", "Changes"), Binding("f", "fix", "Fix", show=False), Binding("A", "always", "Always allow", show=False)]
 
     def __init__(self, row_id):
         super().__init__()
@@ -202,6 +443,40 @@ class Detail(ModalScreen):
         with VerticalScroll(id="detail"):
             yield Static(id="detail-body")
         yield Footer()
+
+    def action_changes(self):
+        r = self.row()
+        if r and not r.get("sub"):
+            self.app.push_screen(Changes(self.row_id))
+
+    def action_fix(self):
+        r = self.sendable()
+        if not r:
+            return
+        if not r.get("stuck"):
+            return self.notify("This agent does not look stuck.", severity="warning")
+
+        def done(kind):
+            if kind:  # a restart writes a summary first: seconds, so not on the UI thread
+                threading.Thread(target=lambda: self.app.call_from_thread(self.notify, fix(r, kind)[1]), daemon=True).start()
+        self.app.push_screen(Pick(r["stuck"]["text"], [(k, FIXES[k]) for k in r["stuck"]["fixes"]]), done)
+
+    def action_always(self):
+        r = self.sendable()
+        ask = (r or {}).get("hook", {}).get("ask") or {}
+        if not r:
+            return
+        if r["state"] != "needs" or not ask.get("rule"):
+            return self.notify("There is no question here that a rule could cover.", severity="warning")
+
+        def done(yes):
+            if not yes:
+                return
+            if not learn.accept(ask["repo"], ask["rule"]):
+                return self.notify("That repository's Claude settings file is not valid JSON, so it was left alone.", severity="error")
+            self.sent(r, press(r, "enter"), f"{ask['label']} is now always allowed, and approved")
+        self.app.push_screen(Confirm(f"Always allow {ask['label']}?", f"Claude Code stops asking before it runs {ask['label']} in "
+                                     f"{ask['repo'].replace(str(HOME), '~', 1)}. The rule goes into that project's own settings."), done)
 
     def on_mount(self):
         self.show()
@@ -270,7 +545,7 @@ class Agents(DataTable):
 class Plexonator(App):
     TITLE = "plexonator"
     BINDINGS = [("a", "new", "New agent"), ("n", "rename", "Rename"), ("x", "stop", "Stop agent"), ("p", "pair", "Pair phone"),
-                ("s", "settings", "Settings"), ("g", "jump", "Go to pane"), ("q", "quit", "Quit")]
+                ("t", "tasks", "Tasks"), ("l", "rules", "Rules"), ("s", "settings", "Settings"), ("g", "jump", "Go to pane"), ("q", "quit", "Quit")]
     CSS = """
     #logo { width: 100%; height: auto; content-align: center middle; color: $accent; text-style: bold; }
     #top { height: 10; }
@@ -278,7 +553,10 @@ class Plexonator(App):
     #top.narrow Static { height: 10; }
     #sys, #tok { width: 1fr; height: 100%; border: round $primary; padding: 0 1; border-title-color: $accent; }
     #agents { height: 1fr; border: round $primary; border-title-color: $accent; }
-    Settings, Detail, Reply, NewAgent, PairPhone { align: center middle; }
+    Settings, Detail, Reply, NewAgent, PairPhone, Confirm, Pick, Changes, Tasks, Rules { align: center middle; }
+    #board { width: 120; max-width: 96%; height: auto; max-height: 80%; border: round $accent; border-title-color: $accent;
+             background: $surface; padding: 0 1; }
+    #board DataTable { height: auto; max-height: 100%; }
     #pair { width: auto; height: auto; max-width: 96%; border: round $accent; background: $surface; padding: 0 2; }
     #qr { width: auto; color: $text; }
     #detail { width: 96; max-width: 96%; height: auto; max-height: 92%; border: round $accent;
@@ -298,6 +576,7 @@ class Plexonator(App):
         self.watch = Watcher(demo)
         self.phone = self.phone_url = None  # the phone page's servers ([] when another plexonator serves it), its address
         self.rows = []
+        self.brain, self.thinking, self.rules_at, self.rules_n = Brain(), False, 0, 0
         self.cpu_hist, self.net_prev = [], None
         if demo:  # a history to draw from the first frame
             self.cpu_hist = [sum(c := demo_system(demo)["cores"]) / len(c) for _ in range(200)]
@@ -387,7 +666,21 @@ class Plexonator(App):
         if self.screen is self.main and row < len(self.rows):  # a tap can also select: open once
             self.push_screen(Detail(self.rows[row]["id"]))
 
-    def action_new(self):
+    def tasks(self):
+        """The board's tasks as the screens show them."""
+        if self.demo:
+            return list(DEMO_TASKS) if self.demo == "busy" else []
+        data = board.tasks()
+        by_id = {t["id"]: t for t in data}
+        return [board.public(t, by_id) for t in data]
+
+    def action_tasks(self):
+        self.push_screen(Tasks())
+
+    def action_rules(self):
+        self.push_screen(Rules())
+
+    def action_new(self, task=False):
         if not self.cfg["replies"]:
             return self.notify("Starting agents needs Replies on: press s.", severity="warning")
         agents = [n.strip() for n in self.cfg["agents"].split(",") if n.strip() and shutil.which(n.strip())]
@@ -395,17 +688,22 @@ class Plexonator(App):
             return self.notify("None of the agents in the settings is installed.", severity="warning")
         row = self.main.query_one("#agents", DataTable).cursor_row
         folder = self.rows[row]["cwd"] if row < len(self.rows) else str(HOME)  # next to the selected agent
-        self.push_screen(NewAgent(folder.replace(str(HOME), "~", 1), agents), self.start_agent)
+        after = [(t["id"], t["title"]) for t in self.tasks() if t["state"] in board.OPEN] if task else ()
+        self.push_screen(NewAgent(folder.replace(str(HOME), "~", 1), agents, task, after), self.start_agent)
 
     def start_agent(self, choice):
-        if not choice:
+        if not choice or self.demo:
             return
-        folder, agent, prompt = choice
-        folder = os.path.realpath(os.path.expanduser(folder.strip()))
+        folder, agent = os.path.realpath(os.path.expanduser(choice["folder"].strip())), choice["agent"]
+        if not os.path.isdir(folder):
+            return self.notify("That folder does not exist.", severity="error")
+        if isinstance(self.screen, Tasks):  # asked from the board: onto the queue
+            board.add(choice["prompt"], folder, agent, [choice["after"]] if choice["after"] else [], choice["check"], choice["worktree"])
+            return self.screen.show()
         self.notify(f"Starting {agent} in {folder}…")
 
         def run():  # cmux waits until the agent is ready: up to a minute, so not on the UI thread
-            ok, message = spawn(folder, agent, " ".join(prompt.split()))
+            ok, message, _, _ = start_agent(folder, agent, " ".join(choice["prompt"].split()), choice["worktree"])
             self.call_from_thread(self.notify, message, severity="information" if ok else "error")
         threading.Thread(target=run, daemon=True).start()
 
@@ -469,7 +767,23 @@ class Plexonator(App):
     def on_app_focus(self):
         self.call_after_refresh(self.keep_focus)
 
+    def think(self):
+        """Names, digests, the task board and second opinions, unless the phone service does them already."""
+        if self.demo or self.phone or self.thinking:
+            return
+        self.thinking = True
+
+        def run():
+            try:
+                self.brain.step(self.rows, self.cfg)
+            except Exception:
+                pass
+            finally:
+                self.thinking = False
+        threading.Thread(target=run, daemon=True).start()
+
     def tick(self):
+        self.think()
         self.keep_focus()
         self.render_system()
         self.render_tokens()
@@ -548,7 +862,8 @@ class Plexonator(App):
             pct = ctx_pct(r)
             ctx_style = "" if pct is None else "red" if pct >= 85 else "yellow" if pct >= 60 else "green"
             cells = [
-                Text.assemble((sym, style), ("⚠", "bold yellow")) if any(s for s, _ in r["clash"]) else Text(sym, style=style),
+                Text.assemble((sym, style), ("⚠", "bold yellow")) if any(s for s, _ in r["clash"]) else
+                Text.assemble((sym, style), ("ϟ", "bold yellow")) if r.get("stuck") and r["state"] != "needs" else Text(sym, style=style),
                 Text("└ " + r["sub"][:16]) if r.get("sub") else Text(r["name"], style="bold"),
                 Text("" if r.get("sub") else os.path.basename(cwd)[:14] if narrow else cwd if len(cwd) < 25 else "…" + cwd[-24:]),
                 Text(r["title"][:task_w].ljust(task_w)),
@@ -573,6 +888,12 @@ class Plexonator(App):
         subs = sum(bool(r.get("sub")) for r in rows)
         count = {k: sum(r["state"] == k and not r.get("sub") for r in rows) for k in STATES}
         clashing = sum(any(s for s, _ in r["clash"]) for r in rows)
+        stuck = sum(bool(r.get("stuck")) and r["state"] != "needs" for r in rows)
+        if now - self.rules_at > 30:  # reads the answers file: not on every frame
+            self.rules_at, self.rules_n = now, len(DEMO_SUGGESTIONS if self.demo == "busy" else [] if self.demo else learn.suggestions())
+        queue = [t["state"] for t in self.tasks() if t["state"] in board.OPEN]
+        extra = (f" · ϟ {stuck} stuck" if stuck else "") + (f" · {len(queue)} tasks open (t)" if queue else "") + \
+            (f" · {self.rules_n} rules to add (l)" if self.rules_n else "")
         table.border_title = (f"AGENTS  {count['needs']} need you · " if count["needs"] else "AGENTS  ") + \
-            f"{count['working']} working / {len(rows) - subs}" + (f" · {subs} subagents" if subs else "") + (f" · ⚠ {clashing} editing the same files" if clashing else "")
+            f"{count['working']} working / {len(rows) - subs}" + (f" · {subs} subagents" if subs else "") + (f" · ⚠ {clashing} editing the same files" if clashing else "") + extra
         table.border_subtitle = "enter details · g go to pane · a new agent" + (" · phone on" if self.phone is not None else "")
