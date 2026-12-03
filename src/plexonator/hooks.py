@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from . import config
-from .config import save_json
+from .config import load_json, save_json
 
 # Claude Code runs `plexonator.py --hook` on these events with a JSON description on stdin.
 # We only remember the last one per session; the dashboard turns it into a status.
@@ -30,12 +30,33 @@ def hook_state(d):
 def hook(stream):
     try:
         d = json.load(stream)
+        event = d.get("hook_event_name")
         path = config.STATE / (re.sub(r"[^A-Za-z0-9_-]", "", str(d["session_id"])) + ".json")  # it becomes a file name
-        if d.get("hook_event_name") == "SessionEnd":
-            path.unlink(missing_ok=True)
-        elif state := hook_state(d):
-            save_json(path, {"state": state, "message": d.get("message"), "tool": d.get("tool_name"),
-                             "ts": time.time()})
+        if event == "SessionEnd":
+            return path.unlink(missing_ok=True)
+        state = hook_state(d)
+        if not state:
+            return
+        prev = load_json(path, {})
+        ask = prev.get("ask") if prev.get("state") == "needs" else None  # the permission question still open
+        new = {"state": state, "message": d.get("message"), "tool": d.get("tool_name"), "ts": time.time()}
+        if event == "PermissionRequest":
+            from .learn import describe  # only now: every other event stays as light as it was
+            new["ask"] = describe(d.get("tool_name"), d.get("tool_input"), d.get("cwd"))
+        elif event == "Notification" and ask:
+            # the notice that follows a permission question: same question, keep what was asked and when
+            new.update(ask=ask, tool=prev.get("tool"), ts=prev.get("ts", new["ts"]))
+        elif ask:
+            # Claude Code sends nothing on an answer. The tool running next is a yes; a new prompt or the
+            # end of the turn with the question still open is a no.
+            from .learn import answered
+            if event in ("PostToolUse", "PostToolUseFailure") and d.get("tool_name") == ask.get("tool"):
+                answered(ask, True)
+            elif event in ("UserPromptSubmit", "Stop"):
+                answered(ask, False)
+        if event == "Stop" and d.get("last_assistant_message"):
+            new["reply"] = str(d["last_assistant_message"])[:6000]  # what it ended on: the digest is made from it
+        save_json(path, new)
     except Exception:
         pass  # a hook must never get in the agent's way
 

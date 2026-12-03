@@ -11,6 +11,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 import psutil
@@ -23,7 +24,12 @@ from .agents import agent_name, agent_state, autoname, checkout, conflicts, name
 from .cli import newer
 from .config import DEFAULTS, load_json, save_json
 from .fmt import STATES, ctx_pct, detail_text, dur, human
+from .board import act, add, checked, claim, public, review, reviewer, suggest_checks, tasks, tick
+from .digest import digests_file, make as make_digest, note as note_digest
+from .health import nudge, stuck, tests
 from .hooks import HOOK_EVENTS, hook, install_hooks
+from .learn import NEED, accept, answered, answers_file, describe, main_repo, prefix, risk, rule, suggestions
+from .work import changes, make, merge, parse, remove, worktree_of
 from .mux import kitty_panes, peek, send, spawn, stop, wezterm_panes, zellij_panes
 from .tokens import _day, codex_limits, feed_claude, feed_codex, totals
 from .server import make_server, new_pairing, pair
@@ -68,6 +74,16 @@ def selftest():
     selftest_conflicts()
     selftest_panes()
     selftest_names()
+    selftest_health()
+    real = config.CACHE, config.STATE
+    tmp = Path(tempfile.mkdtemp())
+    config.CACHE, config.STATE = tmp / "cache" / "tokens.json", tmp / "cache" / "state"  # none of this touches your own files
+    try:
+        selftest_learn(tmp)
+        selftest_work(tmp)
+        selftest_board(tmp)
+    finally:
+        config.CACHE, config.STATE = real
     selftest_server()
     real, config.CONFIG = config.CONFIG, Path(tempfile.mkdtemp()) / "config.json"  # the UI tests save settings: never the user's
     try:
@@ -316,6 +332,191 @@ def selftest_names():
         config.CACHE = real
 
 
+def selftest_learn(tmp):
+    """Permission questions become rules only for plain, harmless commands, after enough yeses in a row."""
+    assert prefix("npm run test -- --watch 2>&1 | tail -5") == ["npm", "run", "test"] and prefix("git status") == ["git", "status"]
+    assert prefix("cd x && npm test") is None and prefix("npm test > out.txt") is None and prefix("FOO=1 npm test") is None
+    assert prefix("npm test | sh") is None and prefix("python -m pytest -q") == ["python", "-m", "pytest"]
+    assert rule("Bash", {"command": "npm test"}) == ("Bash(npm test:*)", "npm test")
+    assert rule("Bash", {"command": "git push origin main"}) is None and rule("Bash", {"command": "rm -rf build"}) is None
+    assert rule("Bash", {"command": "python deploy.py"}) is None and rule("Bash", {"command": "git"}) is None
+    assert rule("Edit", {"file_path": "a"}) == ("Edit", "file edits") and rule("Read", {"file_path": "a"}) is None
+    assert rule("WebFetch", {"url": "https://docs.python.org/3/"}) == ("WebFetch(domain:docs.python.org)", "fetching docs.python.org")
+    assert (risk("Bash", {"command": "git status"}), risk("Bash", {"command": "npm install left-pad"}),
+            risk("Bash", {"command": "ls; rm -rf /"}), risk("Read", {}), risk("Bash", {"command": "git push --force"})) == \
+        ("low", "normal", "high", "low", "high")
+    repo = tmp / "repo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / ".plexonator" / "worktrees" / "w1").mkdir(parents=True)
+    (repo / ".plexonator" / "worktrees" / "w1" / ".git").write_text(f"gitdir: {repo}/.git/worktrees/w1\n")
+    assert main_repo(str(repo / ".plexonator" / "worktrees" / "w1" / "src")) == str(repo) == main_repo(str(repo)) and main_repo("/proc") == ""
+    ask = describe("Bash", {"command": "npm test", "description": "Run tests"}, str(repo))
+    assert ask["rule"] == "Bash(npm test:*)" and ask["risk"] == "low" and ask["repo"] == str(repo) and ask["note"] == "Run tests"
+    for _ in range(NEED - 1):
+        answered(ask, True)
+    assert suggestions() == []
+    answered(ask, False)  # a no starts the count again
+    for _ in range(NEED):
+        answered(ask, True)
+    answered(describe("Bash", {"command": "rm x"}, str(repo)), True)  # no rule: nothing is kept
+    found = suggestions()
+    assert [(x["rule"], x["count"], x["project"]) for x in found] == [("Bash(npm test:*)", NEED, "repo")], found
+    (repo / ".claude").mkdir()
+    (repo / ".claude" / "settings.local.json").write_text('{"permissions": {"allow": ["Bash(ls:*)"]}, "env": {"A": "1"}}')
+    assert accept(str(repo), "Bash(npm test:*)") and suggestions() == []
+    saved = json.loads((repo / ".claude" / "settings.local.json").read_text())
+    assert saved == {"permissions": {"allow": ["Bash(ls:*)", "Bash(npm test:*)"]}, "env": {"A": "1"}}, saved
+    assert json.loads((repo / ".plexonator" / "worktrees" / "w1" / ".claude" / "settings.local.json").read_text())["permissions"]["allow"] == ["Bash(npm test:*)"]
+    (repo / ".claude" / "settings.local.json").write_text("{broken")
+    assert not accept(str(repo), "Edit") and (repo / ".claude" / "settings.local.json").read_text() == "{broken"
+    # the hook: a question is kept with what was asked; the tool running next is a yes, a new prompt a no
+    event = lambda name, **kw: hook(io.StringIO(json.dumps({"session_id": "s1", "hook_event_name": name, "cwd": str(repo), **kw})))
+    state = lambda: load_json(config.STATE / "s1.json", {})
+    before = len(answers_file().read_text().splitlines())
+    event("PermissionRequest", tool_name="Bash", tool_input={"command": "git status"})
+    asked = state()["ts"]
+    event("Notification", message="Claude needs your permission", notification_type="permission_prompt")
+    assert state()["ask"]["label"] == "git status" and state()["ts"] == asked and state()["message"] == "Claude needs your permission"
+    event("PostToolUse", tool_name="Bash", tool_input={"command": "git status"})
+    assert "ask" not in state() and state()["state"] == "working"
+    event("PermissionRequest", tool_name="Bash", tool_input={"command": "git status"})
+    event("UserPromptSubmit", prompt="no")
+    event("Stop", last_assistant_message="All done.")
+    lines = [json.loads(l) for l in answers_file().read_text().splitlines()[before:]]
+    assert [(l["rule"], l["ok"]) for l in lines] == [("Bash(git status:*)", True), ("Bash(git status:*)", False)], lines
+    assert state()["reply"] == "All done." and state()["state"] == "done"
+
+
+def selftest_health():
+    """Tool results from the log say when an agent goes in circles; a call you turned down is no failure."""
+    st, ts = {"off": 0, "days": {}}, datetime.now(timezone.utc).isoformat()
+    use = lambda i, cmd: json.dumps({"timestamp": ts, "message": {"id": f"m{i}", "usage": {}, "content": [
+        {"type": "tool_use", "id": f"t{i}", "name": "Bash", "input": {"command": cmd}}]}}).encode()
+    result = lambda i, err, text="boom": json.dumps({"type": "user", "timestamp": ts, "message": {"content": [
+        {"type": "tool_result", "tool_use_id": f"t{i}", "is_error": err, "content": text}]}}).encode()
+    for i in range(4):
+        feed_claude(use(i, "npm test"), st)
+        feed_claude(result(i, i != 1, "The user doesn't want to proceed" if i == 0 else "boom"), st)
+    assert [(c[0], c[1]) for c in st["calls"]] == [("Bash npm test", 0), ("Bash npm test", 1), ("Bash npm test", 1)] and not st["pend"], st
+    now = st["calls"][-1][2]
+    assert stuck("working", st["calls"], now, 0, 40, now) is None and tests(st["calls"], 0) == "failed" and tests(st["calls"], now + 1) is None
+    feed_claude(use(9, "npm test"), st)
+    feed_claude(result(9, True), st)
+    found = stuck("working", st["calls"], now, 0, 40, now)
+    assert found["kind"] == "loop" and "npm test" in found["text"] and "3 times" in found["text"] and "npm test" in nudge(found), found
+    assert stuck("done", st["calls"], now, 0, 40, now) is None and stuck("done", [], now, 0, 93, now)["kind"] == "context"
+    assert stuck("working", [], now - 1500, 0, 10, now)["kind"] == "quiet" and stuck("working", [], now - 1500, 50, 10, now) is None
+    assert stuck("needs", [], now, 0, 95, now) is None
+    many = [[f"Bash step{i}", 1, now] for i in range(5)]
+    assert stuck("working", many, now, 0, 10, now)["kind"] == "errors" and stuck("working", many, now + 2000, 0, 10, now + 2000) is None
+
+
+def selftest_work(tmp):
+    """A worktree per agent, what changed in it, and merging it back: on a real git repository."""
+    if not shutil.which("git"):
+        return
+    repo = tmp / "proj"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "a.py").write_text("a = 1\n")
+    run = lambda *args, cwd=repo: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=cwd,
+                                                 capture_output=True, text=True)
+    run("init", "-q", "-b", "main")
+    run("config", "user.name", "t")
+    run("config", "user.email", "t@example.com")
+    run("add", "-A")
+    run("commit", "-qm", "init")
+    assert make(str(tmp), "x") == (None, "That folder is not in a git repository.") and changes(str(tmp)) is None
+    start, branch = make(str(repo / "src"), "Fix the Login!")
+    assert start == str(repo / ".plexonator" / "worktrees" / "fix-the-login" / "src") and branch == "plex/fix-the-login", (start, branch)
+    assert make(str(repo), "Fix the login")[1] == "plex/fix-the-login-2" and run("status", "--short").stdout == ""
+    assert worktree_of(start)["base"] == "main" and worktree_of(str(repo)) is None and main_repo(start) == str(repo)
+    (Path(start) / "a.py").write_text("a = 2\nb = 3\n")
+    (Path(start) / "new.txt").write_text("hello\n")
+    found = changes(start)
+    assert (found["worktree"], found["base"], found["branch"], found["add"], found["del"]) == (True, "main", "plex/fix-the-login", 3, 1), found
+    assert [(f["path"], f["status"]) for f in found["files"]] == [("src/a.py", "changed"), ("src/new.txt", "new")]
+    assert found["files"][0]["hunks"][0]["lines"] == [["-", 1, 0, "a = 1"], ["+", 0, 1, "a = 2"], ["+", 0, 2, "b = 3"]]
+    assert changes(str(repo))["files"] == [] and changes(str(repo))["hash"] == ""
+    files, cut = parse("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@ def f():\n a\n-b\n+c\n d\n", limit=2)
+    assert cut and files[0]["add"] == 1 and files[0]["del"] == 1 and len(files[0]["hunks"][0]["lines"]) == 2 and files[0]["hunks"][0]["head"] == "def f():"
+    # a second task starts from the first one's work and merges back into it; then the first into main
+    second, _ = make(start, "follow up")
+    assert worktree_of(second)["base"] == "plex/fix-the-login" and worktree_of(second)["trunk"] == "main"
+    (Path(second) / "c.txt").write_text("c\n")
+    assert merge(second, "Follow up") == (True, "Merged 1 commit into plex/fix-the-login.") and (Path(start) / "c.txt").exists()
+    assert merge(start, "Fix the login")[0] and (repo / "src" / "a.py").read_text() == "a = 2\nb = 3\n" and (repo / "src" / "c.txt").exists()
+    assert merge(start, "again") == (False, "There is nothing to merge: it changed no file.")
+    assert merge(str(repo), "x")[0] is False
+    # a conflict is reported, and the main checkout is left as it was
+    other, _ = make(str(repo), "clash")
+    (Path(other) / "src" / "a.py").write_text("a = 9\n")
+    (repo / "src" / "a.py").write_text("a = 7\n")
+    run("commit", "-qam", "main moves")
+    done, why = merge(other, "Clash")
+    assert not done and "conflicts with main in src/a.py" in why and run("status", "--short").stdout == "", why
+    assert remove(other) and remove(second) and remove(start) and not remove(start)
+    assert sorted(run("branch", "--format=%(refname:short)").stdout.split()) == ["main", "plex/fix-the-login-2"]
+
+
+def selftest_board(tmp):
+    """Tasks start when their turn comes, follow each other, and a failing check goes back to the agent."""
+    started, told, checks = [], [], []
+    start = lambda t, base: (started.append((t["title"], base and base["title"])) or (str(tmp), "plex/" + t["id"], ""))
+    tell = lambda r, text: told.append((r["pid"], text)) or True
+    step = lambda rows, now: tick(rows, start, tell, lambda t: checks.append(t["id"]), parallel=1, now=now)
+    row = lambda pid, state, started_at, **kw: {"pid": pid, "name": "claude", "cwd": str(tmp), "started": started_at, "state": state,
+                                               "act": started_at, "key": f"k{pid}", **kw}
+    a = add("Build the thing", str(tmp), "claude", check="make test")
+    b = add("Document it", str(tmp), "claude", after=[a["id"]])
+    c = add("Unrelated", str(tmp), "claude")
+    state = lambda t: next(x for x in tasks() if x["id"] == t["id"])
+    step([], 100)
+    assert started == [("Build the thing", None)] and state(a)["state"] == "starting" and state(c)["note"] == "Waits for a free slot"
+    assert state(b)["note"] == "After “Build the thing”"
+    step([row(7, "working", 50)], 101)  # an agent from before the task is not it
+    assert state(a)["state"] == "starting"
+    step([row(8, "working", 101)], 102)
+    assert state(a)["state"] == "running" and state(a)["pid"] == 8
+    step([row(8, "working", 101)], 110)
+    assert step([row(8, "done", 101)], 120) == [] and state(a)["state"] == "checking" and checks == [a["id"]]
+    checked(a["id"], False, "FAIL test_x\nline 2", [row(8, "done", 101, target=["tmux", "%1"])], tell, now=121)
+    assert state(a)["state"] == "running" and "make test" in told[0][1] and "FAIL test_x" in told[0][1] and state(a)["tries"] == 1
+    step([row(8, "working", 101)], 130)
+    step([row(8, "done", 101)], 140)
+    events = checked(a["id"], True, "", [row(8, "done", 101)], tell, now=141)
+    assert [(t["title"], e) for t, e in events] == [("Build the thing", "done")] and state(a)["note"] == "make test passed"
+    step([row(8, "done", 101)], 150)  # b follows a, from a's work; c still waits for the one slot
+    assert started[1] == ("Document it", "Build the thing") and state(b)["state"] == "starting" and state(c)["state"] == "queued"
+    assert step([], 300)[0][1] == "failed" and state(b)["note"] == "The agent did not start"
+    step([], 301)
+    assert state(c)["state"] == "starting"
+    step([row(9, "working", 301)], 302)
+    events = step([], 303)  # the agent is gone after it worked: that is done
+    assert state(c)["state"] == "done" and events[0][1] == "done"
+    # a task for an agent that already runs: typed into it once it is free
+    d = add("Also fix the typo", str(tmp), "claude", to="k8")
+    step([row(8, "working", 101)], 310)
+    assert state(d)["note"] == "Waits for that agent to be free" and len(told) == 1
+    step([row(8, "idle", 101)], 311)
+    assert state(d)["state"] == "running" and told[1] == (8, "Also fix the typo")
+    assert act(d["id"], "cancel") and state(d)["state"] == "canceled" and act(d["id"], "retry") and state(d)["state"] == "queued"
+    assert act(a["id"], "delete") and not act("nope", "cancel") and state(b)["after"] == []
+    listed = public(state(b), {t["id"]: t for t in tasks()})
+    assert listed["project"] == tmp.name and listed["state"] == "failed" and listed["after"] == []
+    (tmp / "package.json").write_text('{"scripts": {"test": "x", "lint": "y"}}')
+    assert suggest_checks(str(tmp)) == ["npm test", "npm run lint"] and suggest_checks("/nonexistent") == []
+    assert claim() and reviewer("off", "claude") is None and reviewer("nope", "claude") is None
+    said = []
+    assert review("claude", str(tmp), "diff --git a/x b/x", "Fix x", lambda cmd, text, cwd, timeout: said.append(text) or "x.py:1 bug") == "x.py:1 bug"
+    assert "The task was: Fix x" in said[0] and "diff --git a/x b/x" in said[0]
+    # the digest of a finished turn: the agent's last words when Haiku is not asked
+    entry = make_digest({"cwd": str(tmp), "hook": {"reply": "Done. " + "x" * 300}}, {"edits": {"/r/a.py": 500, "/r/old.py": 5},
+                        "calls": [["Bash npm test", 0, 450]]}, 400, {"prompt": "Fix  it"})
+    assert entry["files"] == ["a.py"] and entry["tests"] == "passed" and entry["asked"] == "Fix it" and entry["text"].startswith("Done.") and len(entry["text"]) < 240
+    note_digest("k1", entry)
+    assert load_json(digests_file(), {})["k1"][0]["files"] == ["a.py"]
+
+
 def selftest_server():
     """--serve over real HTTP: pairing, what each level may do, and typing into a real tmux pane."""
     assert newer("0.10.0", "0.9.9") and not newer("0.3.0", "0.3.0") and not newer("0.2.9", "0.3.0")
@@ -388,7 +589,7 @@ def selftest_server():
                 (tmp / "sub dir").mkdir()
                 (tmp / ".hidden").mkdir()
                 listing = json.loads(call("/api/folders", {"path": str(tmp)}, starter)[1])
-                assert listing == {"path": str(tmp), "parent": str(tmp.parent), "dirs": ["c", "sub dir"]}, listing
+                assert listing == {"path": str(tmp), "parent": str(tmp.parent), "dirs": ["c", "sub dir"], "repo": False, "checks": []}, listing
                 assert call("/api/folders", {"path": "/nonexistent"}, starter)[0] == 404
                 assert call("/api/folders", {"path": str(tmp)}, replier)[0] == 403
                 start = lambda **body: call("/api/launch", {"folder": str(tmp / "sub dir"), "agent": "cat", **body}, starter)

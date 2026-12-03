@@ -22,8 +22,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 from . import config
-from .agents import Watcher, autoname, press, rename
-from .config import DEFAULTS, HOME, load_json
+from . import board, learn, work
+from .agents import Watcher, press, rename
+from .brain import Brain, fix, push, start_agent
+from .demo import DEMO_CHANGES, DEMO_REVIEW, DEMO_SUGGESTIONS, DEMO_TASKS
+from .health import FIXES
+from .config import DEFAULTS, HOME, load_json, save_json
 from .fmt import ctx_pct
 from .mux import KEYS, _json, send, spawn, stop
 from .page import ASSETS
@@ -114,11 +118,25 @@ def public(r):
             "project": os.path.basename(r["cwd"]) or r["cwd"], "folder": r["cwd"].replace(str(HOME), "~", 1),
             "where": r["where"], "model": r.get("model"), "ctx": None if pct is None else round(pct),
             "tokens": sum(tok) if tok else None, "active": r["act"], "started": r["started"],
-            "message": hook.get("message"), "asked": hook.get("ts"),
+            "message": hook.get("message"), "asked": hook.get("ts"), "ask": public_ask(hook.get("ask")),
+            "stuck": r.get("stuck") and {"kind": r["stuck"]["kind"], "text": r["stuck"]["text"],
+                                         "fixes": [{"id": f, "label": FIXES[f]} for f in r["stuck"]["fixes"]]},
+            "news": r.get("news") or [], "branch_own": (r.get("tree") or {}).get("branch"), "base": (r.get("tree") or {}).get("base"),
+            "key": r.get("key"),
             "clash": [text for severe, text in r["clash"] if severe],
             "shared": [text for severe, text in r["clash"] if not severe],
             # a subagent shares its session's pane, and zellij panes cannot be typed into
             "control": bool(r.get("target")) and not r.get("sub") and r["target"][0] != "zellij"}
+
+
+def public_ask(ask):
+    """A permission question as the page sees it: what is asked, how risky, and what you answered before."""
+    if not ask:
+        return None
+    count = learn.streaks().get((ask.get("repo"), ask.get("rule")), [0])[0] if ask.get("rule") else 0
+    return {"tool": ask.get("tool"), "text": ask.get("text"), "note": ask.get("note"), "risk": ask.get("risk") or "normal",
+            "label": ask.get("label"), "can_always": bool(ask.get("rule")), "count": count,
+            "project": os.path.basename(str(ask.get("repo") or "").rstrip("/"))}
 
 
 def installed(cfg):
@@ -130,17 +148,6 @@ def folder_path(path):
     a device that may launch is trusted with that, as the person sitting at the computer would be."""
     path = os.path.realpath(os.path.expanduser(str(path or "")))
     return path if path.startswith("/") and os.path.isdir(path) else None
-
-
-def push(url, text):
-    """Post one line to the notification address from the settings (ntfy and the like)."""
-    if not url.startswith(("https://", "http://")):
-        return
-    try:
-        request = urllib.request.Request(url, data=text.encode(), headers={"Title": "plexonator", "User-Agent": "plexonator"})
-        urllib.request.urlopen(request, timeout=5).close()
-    except (OSError, ValueError):
-        pass
 
 
 def tailscale_ip():
@@ -213,23 +220,13 @@ class Remote:
         self.running = True
         self.port = self.https = None  # set by listen(); https once Tailscale serves the page
         self.machine = ""  # the name to SSH to over Tailscale
+        self.brain, self.diffs = Brain(), {}  # diffs: checkout -> (when read, its changes)
 
     def start(self):
         if self.own:
             self.watch.start()
         threading.Thread(target=self.loop, daemon=True).start()
         threading.Thread(target=self.secure, daemon=True).start()
-        threading.Thread(target=self.namer, daemon=True).start()
-
-    def namer(self):
-        """Keep the Claude sessions' automatic names current: one Haiku question at a time, only after new requests."""
-        while self.running and not self.watch.demo:
-            for r in list(self.rows):
-                try:
-                    autoname(r)
-                except Exception:
-                    pass  # a name is a nicety: never let it stop the loop
-            time.sleep(30)
 
     def secure(self):
         """Keep asking Tailscale for https: it may be allowed later, without a restart."""
@@ -256,6 +253,8 @@ class Remote:
         while self.running:
             try:
                 states = self.refresh(states)
+                if not self.watch.demo:
+                    self.brain.step(self.rows, self.cfg)
             except Exception:
                 pass  # one bad read must not stop the server; the next one is two seconds away
             time.sleep(2)
@@ -265,6 +264,34 @@ class Remote:
         listed = {os.path.expanduser(f.strip()) for f in str(self.cfg["folders"]).split(",") if f.strip()}
         return {"agents": installed(self.cfg), "home": str(HOME),
                 "recent": sorted(f for f in listed | {r["cwd"] for r in self.rows if not r.get("sub")} if os.path.isdir(f))}
+
+    def tasks(self):
+        if self.watch.demo:
+            return DEMO_TASKS if self.watch.demo == "busy" else []
+        data = board.tasks()
+        by_id = {t["id"]: t for t in data}
+        return [board.public(t, by_id) for t in data]
+
+    def suggestions(self):
+        if self.watch.demo:
+            return DEMO_SUGGESTIONS if self.watch.demo == "busy" else []
+        return [{k: (v.replace(str(HOME), "~", 1) if k == "repo" else v) for k, v in x.items()} for x in learn.suggestions()]
+
+    def changes(self, r):
+        """What an agent changed, with the second opinion on it. Read from git at most every few seconds."""
+        if self.watch.demo:
+            return {**DEMO_CHANGES, "review": DEMO_REVIEW} if r.get("tree") else {"files": [], "none": "No changes yet."}
+        top = work.root(r["cwd"])
+        if not top:
+            return {"files": [], "none": "This folder is not in a git repository."}
+        at, found = self.diffs.get(top, (0, None))
+        if time.time() - at > 4:
+            found = work.changes(r["cwd"]) or {"files": []}
+            found.pop("text", None)
+            self.diffs[top] = (time.time(), found)
+        review = load_json(board.reviews_file(), {}).get(top)
+        return {**found, "review": review and {**review, "stale": review.get("hash") != found.get("hash")},
+                "reviewer": board.reviewer(self.cfg["review"] if self.cfg["review"] != "off" else "auto", r["name"])}
 
     def audit(self, who, action, what, ok):
         try:
@@ -282,7 +309,11 @@ class Remote:
         if method == "GET" and parts == ["agents"]:
             return 200, {"host": socket.gethostname(), "device": who, "level": level, "agents": [public(r) for r in self.rows],
                          "app": self.https, "user": os.environ.get("USER") or "you", "machine": self.machine or "your-computer",
-                         "launch": self.launch_options() if allowed("launch") else None}
+                         "launch": self.launch_options() if allowed("launch") else None,
+                         "tasks": self.tasks(), "suggestions": self.suggestions() if allowed("launch") else [],
+                         "settings": {"worktrees": bool(self.cfg["worktrees"]), "review": str(self.cfg["review"]),
+                                      "parallel": int(self.cfg["parallel"]),
+                                      "reviewers": [n for n in board.REVIEWERS if shutil.which(n)]}}
         if parts == ["handoff"] and method == "POST":  # the plain page sends this device on to the https app
             if not self.https:
                 return 409, {"error": "The app address is not ready yet."}
@@ -298,7 +329,8 @@ class Remote:
                 return 400, {"error": "That agent is not in this computer's settings."}
             if not folder:
                 return 400, {"error": "That folder does not exist."}
-            ok, message = spawn(folder, agent, clean(body.get("prompt") or "").strip()[:4000])
+            ok, message, _, _ = start_agent(folder, agent, clean(body.get("prompt") or "").strip()[:4000],
+                                            bool(body.get("worktree", self.cfg["worktrees"])))
             self.audit(who, "launch", f"{agent} in {folder}", ok)
             return (200, {"ok": True, "message": message}) if ok else (502, {"error": message})
         if parts == ["folders"] and method == "POST":  # the folder browser of the start page
@@ -311,7 +343,61 @@ class Remote:
                 dirs = sorted((e.name for e in os.scandir(folder) if e.is_dir() and not e.name.startswith(".")), key=str.lower)
             except OSError:
                 dirs = []
-            return 200, {"path": folder, "parent": os.path.dirname(folder) if folder != "/" else None, "dirs": dirs[:500]}
+            return 200, {"path": folder, "parent": os.path.dirname(folder) if folder != "/" else None, "dirs": dirs[:500],
+                         "repo": bool(work.root(folder)), "checks": board.suggest_checks(folder)}
+        if parts[:1] == ["tasks"] and method == "POST":
+            if not allowed("launch"):
+                return refuse[0], {"error": refuse[1]["error"].replace("=reply", "=launch")}
+            if len(parts) == 3 and parts[2] in ("cancel", "retry", "delete"):
+                ok = board.act(parts[1], parts[2])
+                self.audit(who, "task " + parts[2], parts[1], ok)
+                return (200, {"ok": True}) if ok else (409, {"error": "That task can no longer be changed that way."})
+            if len(parts) != 1:
+                return 404, {"error": "Not found."}
+            prompt, to = str(body.get("prompt") or "").replace("\x00", "").strip()[:8000], str(body.get("to") or "")
+            target = next((r for r in self.rows if to and r.get("key") == to and not r.get("sub")), None)
+            folder, agent = (target["cwd"], target["name"]) if target else (folder_path(body.get("folder")), body.get("agent"))
+            if not prompt:
+                return 400, {"error": "Say what the task is."}
+            if to and not target:
+                return 400, {"error": "That agent is no longer running."}
+            if not target and agent not in installed(self.cfg):
+                return 400, {"error": "That agent is not in this computer's settings."}
+            if not folder:
+                return 400, {"error": "That folder does not exist."}
+            known = {t["id"] for t in board.tasks()}
+            task = board.add(clean(prompt) if not target else prompt, folder, agent, [i for i in body.get("after") or [] if i in known],
+                             clean(body.get("check") or "")[:300], bool(body.get("worktree", self.cfg["worktrees"])), to)
+            self.audit(who, "task", f"{agent} in {folder}", True)
+            return 200, {"ok": True, "id": task["id"]}
+        if parts[:1] == ["suggestions"] and method == "POST" and len(parts) == 2:
+            if not allowed("launch"):
+                return refuse[0], {"error": refuse[1]["error"].replace("=reply", "=launch")}
+            found = next((x for x in learn.suggestions() if x["id"] == parts[1]), None)
+            if not found:
+                return 404, {"error": "That suggestion is gone."}
+            if body.get("accept"):
+                ok = learn.accept(found["repo"], found["rule"])
+                self.audit(who, "rule", f"{found['rule']} in {found['repo']}", ok)
+                return (200, {"ok": True, "message": f"{found['label']} is now always allowed in {found['project']}."}) if ok else \
+                    (409, {"error": "That repository's Claude settings file is not valid JSON, so it was left alone."})
+            learn.dismiss(found["repo"], found["rule"])
+            return 200, {"ok": True}
+        if parts == ["settings"] and method == "POST":
+            if not allowed("launch"):
+                return refuse[0], {"error": refuse[1]["error"].replace("=reply", "=launch")}
+            new = {}
+            if isinstance(body.get("worktrees"), bool):
+                new["worktrees"] = body["worktrees"]
+            if body.get("review") in ("auto", "off", *board.REVIEWERS):
+                new["review"] = body["review"]
+            if isinstance(body.get("parallel"), int) and 1 <= body["parallel"] <= 8:
+                new["parallel"] = body["parallel"]
+            if not new:
+                return 400, {"error": "Nothing to change."}
+            save_json(config.CONFIG, {**load_json(config.CONFIG, {}), **new})
+            self.cfg = {**self.cfg, **new}
+            return 200, {"ok": True}
         r = next((r for r in self.rows if str(r["id"]) == parts[1]), None) if len(parts) > 1 and parts[0] == "agents" else None
         if not r:
             return 404, {"error": "That agent is gone." if parts[:1] == ["agents"] else "Not found."}
@@ -320,6 +406,49 @@ class Remote:
             chat = [{**m, "text": m["text"][:6000]} for m in d.get("chat", [])]
             return 200, {**public(r), "branch": d.get("branch"), "screen": screen, "chat": chat,
                          **{k: str(d.get(k) or "")[:limit] for k, limit in (("prompt", 2000), ("tool", 400), ("reply", 4000))}}
+        if method == "GET" and len(parts) == 3 and parts[2] == "changes":
+            return 200, self.changes(r)
+        if method == "POST" and len(parts) == 3 and parts[2] in ("always", "fix", "merge", "pr", "discard", "review"):
+            action = parts[2]
+            if r.get("sub"):
+                return 400, {"error": "A subagent takes this from its session."}
+            if not allowed("reply" if action == "fix" and body.get("kind") != "restart" else "launch"):
+                return refuse if action == "fix" else (refuse[0], {"error": refuse[1]["error"].replace("=reply", "=launch")})
+            if action == "always":
+                ask = (r.get("hook") or {}).get("ask") or {}
+                if r["state"] != "needs" or not ask.get("rule") or body.get("asked") != (r.get("hook") or {}).get("ts"):
+                    return 409, {"error": "The agent is asking something new. Read it, then answer."}
+                if not learn.accept(ask["repo"], ask["rule"]):
+                    return 409, {"error": "That repository's Claude settings file is not valid JSON, so it was left alone."}
+                ok = press(r, "enter") if public(r)["control"] else True
+                self.audit(who, "rule", f"{ask['rule']} in {ask['repo']}", ok)
+                return 200, {"ok": True, "message": f"{ask['label']} is now always allowed in {os.path.basename(ask['repo'])}."}
+            if action == "fix":
+                if body.get("kind") not in FIXES or not public(r)["control"]:
+                    return 409, {"error": "plexonator cannot type into this agent's pane."}
+                ok, message = fix(r, body["kind"])
+                self.audit(who, "fix " + body["kind"], f"{r['name']} {r['pid']} {r['where']}", ok)
+                return (200, {"ok": True, "message": message}) if ok else (502, {"error": message})
+            if action == "review":
+                threading.Thread(target=self.brain.second_opinion, args=(r, {**self.cfg, "review": body.get("by") or self.cfg["review"]
+                                                                              if self.cfg["review"] != "off" else body.get("by") or "auto"},
+                                                                           str(body.get("asked") or ""), True), daemon=True).start()
+                return 200, {"ok": True, "message": "Asked for a second opinion."}
+            title = r["title"] or os.path.basename(r["cwd"])
+            if action == "merge":
+                ok, message = work.merge(r["cwd"], title)
+                if ok and body.get("close"):
+                    stop(r)
+                    work.remove(r["cwd"])
+                    message += " The agent is stopped and its worktree removed."
+            elif action == "pr":
+                ok, message = work.pull_request(r["cwd"], title)
+            else:
+                ok = bool(work.worktree_of(r["cwd"])) and stop(r) and work.remove(r["cwd"])
+                message = "Its work is thrown away." if ok else "This agent has no worktree of its own to throw away."
+            self.audit(who, action, f"{r['name']} {r['pid']} {r['cwd']}", ok)
+            self.diffs.clear()
+            return (200, {"ok": True, "message": message}) if ok else (409, {"error": message})
         if method == "POST" and len(parts) == 3 and parts[2] == "stop":
             if not allowed("launch"):
                 return refuse[0], {"error": refuse[1]["error"].replace("=reply", "=launch")}

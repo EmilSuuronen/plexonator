@@ -13,6 +13,10 @@ import psutil
 
 from . import config
 from .config import HOME, load_json, save_json
+from .digest import digests_file
+from .health import stuck
+from .learn import answered
+from .work import records as worktree_records
 from .demo import DEMO_CHAT, DEMO_DETAIL, DEMO_PEEK, demo_agents, demo_tokens
 from .mux import mux_map, peek, send
 from .tokens import SOURCES, scan_file, totals
@@ -147,12 +151,20 @@ def subagents(parent, tokens, now, quiet=1800, linger=300):
 ORDER = {"needs": 0, "working": 1, "done": 2, "idle": 3}
 
 
+def ours(p):
+    """True for a helper plexonator started itself (a reviewer, the namer)."""
+    try:
+        return ONESHOT in p.environ()
+    except psutil.Error:
+        return False
+
+
 def find_agents(names, procs, mux, tokens):
     """procs: pid -> Process, kept between calls so cpu_percent has a baseline."""
     found = {}
     for p in psutil.process_iter(["pid", "ppid", "name", "cmdline", "create_time"]):
         hit = agent_name(p.info["name"] or "", p.info["cmdline"] or [], names)
-        if hit and "--no-session-persistence" not in (p.info["cmdline"] or []):  # a one-shot, such as our own namer
+        if hit and "--no-session-persistence" not in (p.info["cmdline"] or []) and not ours(p):  # not our own helpers
             rec = load_json(CLAUDE_SESSIONS / f"{p.info['pid']}.json", None) if hit == "claude" else None
             if rec and rec.get("startedAt", 0) / 1000 < (p.info["create_time"] or 0) - 5:
                 rec = None  # left by an earlier process with the same pid
@@ -161,6 +173,7 @@ def find_agents(names, procs, mux, tokens):
     # a background job runs in a process under other Claude processes, so the record decides, not the parent
     records = any(rec for _, _, rec in found.values())
     rows, now, labels = [], time.time(), load_json(names_file(), {})
+    news, trees = load_json(digests_file(), {}), worktree_records()
     for pid, (name, p, rec) in found.items():
         if name == "claude" and records:
             if not rec:
@@ -185,13 +198,18 @@ def find_agents(names, procs, mux, tokens):
             act = None
         hook = load_json(config.STATE / f"{log.stem}.json", None) if log and name == "claude" else None
         label = labels.get(log.stem, {}) if log else {}
+        state = agent_state(cpu, act, hook, now, BUSY.get((rec or {}).get("status")))
+        win = context_window(st)
         rows.append({"id": pid, "name": name, "pid": pid, "cpu": cpu, "mem": mem, "cwd": cwd, "started": started,
-                     "act": act, "state": agent_state(cpu, act, hook, now, BUSY.get((rec or {}).get("status"))),
+                     "act": act, "state": state, "key": log.stem if log else None,
+                     "stuck": stuck(state, st.get("calls"), act, cpu, 100 * st["ctx"] / win if st.get("ctx") else None, now),
+                     "news": news.get(log.stem, []) if log else [],
+                     "tree": next(({"path": path, **t} for path, t in trees.items() if cwd == path or cwd.startswith(path + "/")), None),
                      "where": pane.get("where", "") or ("background job" if (rec or {}).get("kind") == "bg" else ""),
                      "title": label.get("manual") or label.get("auto") or pane.get("title") or st.get("title")
                      or (rec or {}).get("name", ""), "named": bool(label.get("manual")), "target": pane.get("target"),
                      "log": log, "hook": hook, "model": st.get("model"), "ctx": st.get("ctx"),
-                     "win": context_window(st), "repo": checkout(cwd), "edits": st.get("edits"),
+                     "win": win, "repo": checkout(cwd), "edits": st.get("edits"),
                      # shortcut: a subagent's tokens show on its own row and are not added to its parent's
                      "tok": totals({"": st}) if st else None})
     for pid in set(procs) - set(found):
@@ -242,17 +260,28 @@ def autoname(r, ask=None, every=600):
             save_json(names_file(), names)
 
 
-def haiku(text):
+ONESHOT = "PLEXONATOR_ONESHOT"  # set for the helpers we run ourselves, so they are never listed as agents
+
+
+def oneshot(cmd, text, cwd=None, timeout=60):
+    """Run a helper that answers once on standard output (the namer, a reviewer). "" when it fails."""
+    try:
+        r = subprocess.run(cmd, input=text, capture_output=True, text=True, errors="replace", timeout=timeout,
+                           cwd=cwd or (str(config.CACHE.parent) if config.CACHE.parent.is_dir() else None),
+                           env={**os.environ, ONESHOT: "1"})
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def haiku(text, lines=1):
+    """Ask Claude Haiku one thing through the person's own Claude login: no tools, hooks, MCP or saved session."""
     exe = shutil.which("claude")
     if not exe:
         return ""
-    try:  # no tools, hooks, MCP or saved session: a one-shot that only reads the text
-        r = subprocess.run([exe, "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--strict-mcp-config",
-                            "--setting-sources", ""], input=text, capture_output=True, text=True, timeout=60,
-                           cwd=str(config.CACHE.parent) if config.CACHE.parent.is_dir() else None)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ""
+    out = oneshot([exe, "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--strict-mcp-config",
+                   "--setting-sources", ""], text)
+    return "\n".join(out.splitlines()[-lines:]) if out else ""
 
 
 # ── agent detail ────────────────────────────────────────────────────────────
@@ -372,12 +401,18 @@ def read_detail(log, name, tail=400_000, side=False):
 
 # ── shared by the dashboard and the server ──────────────────────────────────
 def press(r, key):
-    """Press enter or escape in an agent's pane. For an agent that waits on a question this is the
-    answer: enter takes the highlighted "Yes", escape cancels. True when the pane took the key."""
+    """Press a key in an agent's pane. For an agent that waits on a question, enter takes the highlighted
+    "Yes" and escape cancels. True when the pane took the key."""
     ok = send(r["target"], key=key)
     if ok and r["state"] == "needs" and r["log"]:
         state = config.STATE / f"{r['log'].stem}.json"  # no hook fires on an answer: record it ourselves
-        save_json(state, {"state": "working", "ts": time.time()}) if key == "enter" else state.unlink(missing_ok=True)
+        hook = load_json(state, {})
+        if key in ("up", "down"):
+            save_json(state, {**hook, "moved": True})  # another option is highlighted now: enter is no plain yes
+        else:
+            if not hook.get("moved"):
+                answered(hook.get("ask"), key == "enter")
+            save_json(state, {"state": "working", "ts": time.time()}) if key == "enter" else state.unlink(missing_ok=True)
     return ok
 
 

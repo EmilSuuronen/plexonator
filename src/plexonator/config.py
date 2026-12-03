@@ -28,4 +28,7 @@ def save_json(path, data, indent=None):
 # port, folders and notify_url belong to --serve; set them with `plexonator --set key=value`
 # phone: the dashboard also serves the phone page, as --serve does
 DEFAULTS = {"refresh": 2, "theme": "tokyo-night", "logo": True, "replies": False, "phone": False,
-            "agents": "claude,codex,gemini,aider,opencode,amp", "port": 7433, "folders": "", "notify_url": ""}
+            "agents": "claude,codex,gemini,aider,opencode,amp", "port": 7433, "folders": "", "notify_url": "",
+            # worktrees: a new agent in a git repository gets its own branch and folder; review: who gives the
+            # second opinion on finished work (auto, off, codex, gemini, claude); parallel: tasks running at once
+            "worktrees": True, "review": "auto", "parallel": 3}

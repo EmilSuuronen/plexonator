@@ -30,7 +30,43 @@ def _edited(st, path, ts):
         st["edits"] = {**{p: t for p, t in st.get("edits", {}).items() if t > cutoff}, str(path): when}
 
 
+REFUSED = ("doesn't want to proceed", "user rejected", "Request interrupted", "was rejected", "denied this tool")
+
+
+def _sig(name, args):
+    """One tool call as a short line: its name and the argument that says what it did."""
+    args = args if isinstance(args, dict) else {}
+    arg = next((args[k] for k in ("command", "file_path", "pattern", "url", "query", "description") if args.get(k)), "")
+    return f"{name} {arg}".strip()[:200]
+
+
+def _results(d, st):
+    """Remember how the session's last tool calls ended: st["calls"] = [[what, failed, when], ...], newest last.
+    A call you turned down is not a failure and is left out."""
+    when = datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp()
+    content = d["message"]["content"]
+    for block in content if isinstance(content, list) else []:
+        if not isinstance(block, dict) or block.get("type") != "tool_result":
+            continue
+        sig = st.get("pend", {}).pop(block.get("tool_use_id"), None)
+        if sig is None:
+            continue
+        failed = bool(block.get("is_error"))
+        if failed and any(word in json.dumps(block.get("content"))[:2000] for word in REFUSED):
+            continue
+        st["calls"] = (st.get("calls") or [])[-11:] + [[sig, int(failed), when]]
+
+
 def feed_claude(line, st):
+    if b'"tool_result"' in line and len(line) < 400_000:
+        try:
+            d = json.loads(line)
+            if d.get("type") == "user":
+                if not d.get("isSidechain"):
+                    _results(d, st)
+                return
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return
     if b'"ai-title"' in line:
         try:
             st["title"] = str(json.loads(line)["aiTitle"])[:80]
@@ -56,7 +92,14 @@ def feed_claude(line, st):
     st["last"] = [m.get("id"), day, v]
     try:
         for block in m.get("content") or []:
-            if block.get("type") == "tool_use" and block.get("name") in EDIT_TOOLS:
+            if block.get("type") != "tool_use":
+                continue
+            if not d.get("isSidechain") and block.get("id"):
+                pend = st.setdefault("pend", {})
+                pend[block["id"]] = _sig(block.get("name"), block.get("input"))
+                for old in list(pend)[:-40]:
+                    del pend[old]  # calls that never got a result
+            if block.get("name") in EDIT_TOOLS:
                 _edited(st, block["input"].get("file_path") or block["input"].get("notebook_path"), d["timestamp"])
     except (ValueError, KeyError, TypeError, AttributeError):
         pass
