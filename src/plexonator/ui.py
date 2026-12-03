@@ -575,4 +575,4 @@ class Plexonator(App):
         clashing = sum(any(s for s, _ in r["clash"]) for r in rows)
         table.border_title = (f"AGENTS  {count['needs']} need you · " if count["needs"] else "AGENTS  ") + \
             f"{count['working']} working / {len(rows) - subs}" + (f" · {subs} subagents" if subs else "") + (f" · ⚠ {clashing} editing the same files" if clashing else "")
-        table.border_subtitle = "enter details · g go to pane · a new · n rename · x stop" + (" · phone on" if self.phone is not None else "")
+        table.border_subtitle = "enter details · g go to pane · a new agent" + (" · phone on" if self.phone is not None else "")

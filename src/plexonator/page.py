@@ -136,11 +136,11 @@ header .av { --ring: var(--bg); }
 .copy.done { color: var(--working); }
 
 /* agent list */
-.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 12px 0 4px; }
-.stat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding: 10px 8px 10px 10px; border: 1px solid var(--border);
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 12px 0 4px; }
+.stat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding: 10px 5px 10px 8px; border: 1px solid var(--border);
         border-radius: 14px; background: var(--surface); text-align: left; }
 .stat b { font-size: 21px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
-.stat span { display: block; max-width: 100%; font-size: 11px; font-weight: 600; color: var(--text-3); white-space: nowrap; overflow: hidden; }
+.stat span { display: block; max-width: 100%; font-size: 10.5px; font-weight: 600; letter-spacing: -.015em; color: var(--text-3); white-space: nowrap; overflow: hidden; }
 .stat:disabled { opacity: .5; cursor: default; }
 .stat.needs.has { background: var(--needs-soft); border-color: rgba(247,118,142,.3); } .stat.needs.has b { color: var(--needs); } .stat.working.has b { color: var(--working); } .stat.done.has b { color: var(--done); }
 .sec { display: flex; align-items: center; gap: 8px; margin: 22px 4px 10px; font-size: 12px; font-weight: 700; letter-spacing: .07em;
