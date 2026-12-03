@@ -151,11 +151,9 @@ header .av { --ring: var(--bg); }
 .card-main { display: block; padding: 14px; transition: background .15s; }
 .card-main:active, .subrow:active { background: var(--surface-2); }
 .card-head { display: flex; gap: 12px; align-items: center; }
-.card .title { font-weight: 650; font-size: 15.5px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .title { font-weight: 650; font-size: 15.5px; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .card .meta { color: var(--text-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .when { flex: none; align-self: flex-start; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; margin-top: 2px; }
-.task { margin-top: 10px; color: var(--text-2); font-size: 14px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2;
-        -webkit-box-orient: vertical; overflow: hidden; }
 .needs-box { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; padding: 10px 12px; border-radius: 12px;
              background: var(--needs-soft); color: #ffd5dc; font-size: 13.5px; line-height: 1.45; }
 .needs-box .i { color: var(--needs); width: 18px; height: 18px; margin-top: 1px; }
@@ -210,6 +208,9 @@ header .av { --ring: var(--bg); }
 @keyframes rise { from { transform: translateY(100%); } }
 .grab { width: 38px; height: 4px; margin: 2px auto 4px; border-radius: 2px; background: var(--surface-3); flex: none; }
 .sheet h2 { font-size: 19px; margin: 4px 4px 0; letter-spacing: -.01em; }
+.sheet input.text { width: 100%; font: inherit; font-size: 16px; color: var(--text); background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 14px; padding: 13px 14px; outline: none; }
+.sheet input.text:focus { border-color: var(--accent); }
 .sheet-text { color: var(--text-2); margin: 0 4px 6px; font-size: 14.5px; }
 .device { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 16px; background: var(--surface-2); }
 .device .pi { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); flex: none; }
@@ -762,10 +763,9 @@ function card(a, subs) {
   const box = $("div", "card " + a.state), link = $("a", "card-main");
   link.href = "#a/" + encodeURIComponent(a.id);
   const head = $("div", "card-head"), t = $("div", "grow");
-  t.append($("div", "title", a.project), $("div", "meta", [a.name, a.where].filter(Boolean).join(" · ")));
+  t.append($("div", "title", a.title || a.project), $("div", "meta", [a.title ? a.project : a.name, a.where].filter(Boolean).join(" · ")));
   head.append(avatar(a.name, "", a.state), t, $("span", "when", ago(a.active)));
   link.append(head);
-  if (a.title) link.append($("p", "task", a.title));
   if (a.state === "needs") {
     const n = $("div", "needs-box"), cta = $("span", "cta", "Review");
     cta.append(icon("right"));
@@ -941,6 +941,49 @@ function bubble(m) {
   return b;
 }
 
+// ── one agent's menu: rename, stop ──
+function agentMenu(a) {
+  const rows = $("div", "rows");
+  const row = (ic, label, detail, onclick, cls) => {
+    const r = button("rowbtn" + (cls ? " " + cls : ""), null, onclick), t = $("span", "grow", label);
+    t.append($("small", "", detail));
+    r.append(icon(ic), t);
+    return r;
+  };
+  rows.append(row("edit", "Rename", a.named ? "Named by you" : "Named automatically from what you asked last", () => renameSheet(a)));
+  if (info.level === "launch") rows.append(row("close", "Stop agent", "Ends " + a.name + (a.where && a.where.startsWith("tmux") ? " and closes its pane" : ""), () => stopAgent(a), "red"));
+  sheet([$("h2", "", a.title || a.project), $("p", "sheet-text", a.folder), rows]);
+}
+function renameSheet(a) {
+  const input = Object.assign($("input", "text"), {value: a.named ? a.title : "", placeholder: a.title || "Name", maxLength: 60,
+    enterKeyHint: "done", ariaLabel: "Name", autocapitalize: "sentences"});
+  const save = async name => {
+    try {
+      await api("agents/" + encodeURIComponent(a.id) + "/name", {name});
+      closeSheet();
+      say(name ? "Renamed" : "Named automatically again");
+      tick();
+    } catch (e) { say(e.message, true); }
+  };
+  const form = Object.assign($("form"), {onsubmit: e => { e.preventDefault(); save(input.value.trim()); }});
+  form.append(input);
+  sheet([$("h2", "", "Rename agent"), $("p", "sheet-text", "Shown on the phone and on the computer. Leave it empty to name it automatically."),
+         form, button("btn block primary", "Save", () => save(input.value.trim())),
+         ...(a.named ? [button("btn block", "Name automatically", () => save(""))] : [])]);
+  setTimeout(() => input.focus(), 50);
+}
+async function stopAgent(a) {
+  const where = a.where && a.where.startsWith("tmux") ? " and closes its tmux pane" : "";
+  if (!await confirmSheet("Stop " + (a.title || a.project) + "?",
+      "This ends " + a.name + where + ". Unsaved work in progress is lost; the conversation stays on disk, so you can resume it later.",
+      "Stop agent", true)) return;
+  try {
+    await api("agents/" + encodeURIComponent(a.id) + "/stop", {});
+    say("Stopped");
+    location.hash = "#";
+  } catch (e) { say(e.message, true); }
+}
+
 function showAgent(id) {
   let current = null, tab = "chat", sig = "", infoSig = "", sent = [];
   const msgs = $("div", "msgs"), jump = button("jump", null, () => toBottom());
@@ -964,7 +1007,9 @@ function showAgent(id) {
     tabs.append(b);
   }
   tabs.setAttribute("role", "tablist");
-  appbar([iconLink("back", "Back", "#"), face], [title, sub], [], tabs);
+  const more = iconButton("more", "Agent menu", () => current && agentMenu(current));
+  more.hidden = true;
+  appbar([iconLink("back", "Back", "#"), face], [title, sub], [more], tabs);
 
   // the dock
   const ask = $("div", "ask"), askHead = $("div", "ask-head"), askText = $("p", "ask-text");
@@ -1168,8 +1213,9 @@ function showAgent(id) {
   return {id, update(a) {
     current = a;
     face.replaceChildren(avatar(a.name, "md", a.state));
-    title.textContent = a.sub ? a.sub : a.project;
-    sub.replaceChildren($("span", "", [WORD[a.state], a.sub ? a.project : a.name, a.title].filter(Boolean).join(" · ")));
+    title.textContent = a.sub || a.title || a.project;
+    sub.replaceChildren($("span", "", [WORD[a.state], a.sub ? a.title : a.title ? a.project : a.name].filter(Boolean).join(" · ")));
+    more.hidden = !!a.sub || !info || info.level === "view";
     box.placeholder = "Message " + (a.sub || a.name);
     draw();
   }, gone(message) {

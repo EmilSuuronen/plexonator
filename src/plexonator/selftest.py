@@ -13,17 +13,18 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import psutil
 from textual import events
 from textual.widgets import DataTable, Input
 
 from . import config
 from .agents import press
-from .agents import agent_name, agent_state, checkout, conflicts, read_chat, read_detail, subagents
+from .agents import agent_name, agent_state, autoname, checkout, conflicts, names_file, read_chat, read_detail, rename, subagents
 from .cli import newer
 from .config import DEFAULTS, load_json, save_json
 from .fmt import STATES, ctx_pct, detail_text, dur, human
 from .hooks import HOOK_EVENTS, hook, install_hooks
-from .mux import kitty_panes, peek, send, spawn, wezterm_panes, zellij_panes
+from .mux import kitty_panes, peek, send, spawn, stop, wezterm_panes, zellij_panes
 from .tokens import _day, codex_limits, feed_claude, feed_codex, totals
 from .server import make_server, new_pairing, pair
 from .ui import Detail, NewAgent, PairPhone, Plexonator, Reply
@@ -66,6 +67,7 @@ def selftest():
     selftest_chat()
     selftest_conflicts()
     selftest_panes()
+    selftest_names()
     selftest_server()
     real, config.CONFIG = config.CONFIG, Path(tempfile.mkdtemp()) / "config.json"  # the UI tests save settings: never the user's
     try:
@@ -270,6 +272,48 @@ def selftest_panes():
         assert send(["tmux", pane], text, "enter") and not send(["tmux", "%999"], "x")
         # typed once, echoed by cat once
         assert wait_for(lambda: peek(["tmux", pane]).count(text) == 2), peek(["tmux", pane])
+        # stop closes the agent's pane and ends its process; the other pane stays
+        other = subprocess.run(["tmux", "split-window", "-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-t", pane, "sleep", "300"],
+                               capture_output=True, text=True).stdout.split()
+        q = psutil.Process(int(other[1]))
+        assert stop({"pid": q.pid, "started": q.create_time(), "target": ["tmux", other[0]]})
+        assert not q.is_running() and other[0] not in subprocess.run(["tmux", "list-panes", "-a", "-F", "#{pane_id}"],
+                                                                     capture_output=True, text=True).stdout
+    loose = subprocess.Popen(["sleep", "300"])  # no pane known: the process alone
+    q = psutil.Process(loose.pid)
+    assert stop({"pid": q.pid, "started": q.create_time(), "target": None}) and loose.wait(5) is not None
+    assert stop({"pid": q.pid, "started": q.create_time() - 100, "target": None})  # a reused pid is never touched
+
+
+def selftest_names():
+    """A name given by hand wins; otherwise Haiku names the session again after each new request, at most so often."""
+    real, config.CACHE = config.CACHE, Path(tempfile.mkdtemp()) / "tokens.json"
+    try:
+        log = Path(tempfile.mkdtemp()) / "abc.jsonl"
+        say = lambda kind, text: json.dumps({"type": kind, "message": {"content": text}})
+        log.write_text("\n".join([say("user", "fix login"), say("assistant", [{"type": "text", "text": "Done."}])]))
+        r, asked = {"name": "claude", "log": log}, []
+        ask = lambda text: asked.append(text) or "\"Login Fix.\""
+        autoname(r, ask)
+        assert load_json(names_file(), {})["abc"]["auto"] == "Login Fix" and "fix login" in asked[0] and "Done." in asked[0]
+        autoname(r, ask, every=0)
+        assert len(asked) == 1  # nothing new asked: no new question
+        with open(log, "a") as f:
+            f.write("\n" + say("user", "now the signup page"))
+        autoname(r, ask)
+        assert len(asked) == 1  # new request, but named a moment ago
+        autoname(r, ask, every=0)
+        assert len(asked) == 2 and "now the signup page" in asked[1]
+        assert rename(r, "Auth work") and not rename({"log": None}, "x")
+        autoname(r, ask, every=0)
+        assert len(asked) == 2 and load_json(names_file(), {})["abc"]["manual"] == "Auth work"
+        rename(r, "")
+        assert load_json(names_file(), {})["abc"] == {"auto": "Login Fix", "at": load_json(names_file(), {})["abc"]["at"],
+                                                      "last": "now the signup page"}
+        autoname({"name": "claude", "log": log, "sub": "x"}, ask, every=0)  # a subagent: never
+        assert len(asked) == 2
+    finally:
+        config.CACHE = real
 
 
 def selftest_server():
@@ -330,6 +374,9 @@ def selftest_server():
                 assert call("/api/agents/7/reply", {"text": " one\ntwo\x1b[2J "}, replier)[0] == 200  # control characters never reach the pane
                 assert wait_for(lambda: peek(["tmux", pane]).count("one two [2J") == 2), peek(["tmux", pane])
                 assert key(5.5) == 200 and press({**agent, "target": ["tmux", "%999"]}, "enter") is False
+                assert call("/api/agents/7/stop", {}, replier)[0] == 403  # stopping needs the launch level
+                assert call("/api/agents/7/name", {"name": "x"}, viewer)[0] == 403 and call("/api/agents/7/name", {"name": "x"}, replier)[0] == 409
+                assert call("/api/agents/agent-x/name", {"name": "x"}, replier)[0] == 400  # no log: nowhere to keep it; a subagent
                 log = (config.CACHE.parent / "remote.log").read_text()
                 assert log.count("phone [31m 2\treply\tclaude") == 1 and log.count("\tenter\t") == 1 and "two" not in log, log
 

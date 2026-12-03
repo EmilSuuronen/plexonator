@@ -16,11 +16,11 @@ from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Input, Label, Static
 
 from . import config
-from .agents import Watcher, press
+from .agents import Watcher, press, rename
 from .config import DEFAULTS, HOME, load_json, save_json
 from .demo import demo_system
 from .fmt import STATES, bar, ctx_pct, detail_text, dur, human, spark
-from .mux import jump, send, spawn
+from .mux import jump, send, spawn, stop
 from .tokens import SOURCES, codex_limits, totals
 
 PHONE = 64  # columns below which the layout is the one for a phone over SSH
@@ -105,20 +105,39 @@ class Reply(ModalScreen):
     """One line to type into an agent's pane. Dismisses with the text, or None."""
     BINDINGS = [("escape", "dismiss", "Cancel")]
 
-    def __init__(self, where):
+    def __init__(self, where, title="REPLY TO", value="", hint="enter send · esc cancel"):
         super().__init__()
-        self.where = where
+        self.where, self.title, self.value, self.hint = where, title, value, hint
 
     def compose(self):
         with Vertical(id="dialog"):
-            yield Label(Content.from_markup("[b]REPLY TO[/] $where", where=self.where))
-            yield Input(id="reply")
-            yield Label("[dim]enter send · esc cancel[/]")
+            yield Label(Content.from_markup(f"[b]{self.title}[/] $where", where=self.where))
+            yield Input(self.value, id="reply")
+            yield Label(f"[dim]{self.hint}[/]")
             yield Label("[dim]No keyboard in Termux? Swipe in from the left edge and tap KEYBOARD.[/]")
         yield Footer()
 
     def on_input_submitted(self, event):
         self.dismiss(event.value)
+
+
+class Confirm(ModalScreen):
+    """A yes/no question. Dismisses with True or False."""
+    BINDINGS = [("y", "answer(True)", "Yes"), ("n", "answer(False)", "No"), ("escape", "answer(False)", "Cancel")]
+
+    def __init__(self, question, detail):
+        super().__init__()
+        self.question, self.detail = question, detail
+
+    def compose(self):
+        with Vertical(id="dialog"):
+            yield Label(Content.from_markup("[b]$q[/]", q=self.question))
+            yield Label(Content(self.detail))
+            yield Label("[dim]y yes · n or esc no[/]")
+        yield Footer()
+
+    def action_answer(self, yes):
+        self.dismiss(yes)
 
 
 class PairPhone(ModalScreen):
@@ -250,7 +269,8 @@ class Agents(DataTable):
 
 class Plexonator(App):
     TITLE = "plexonator"
-    BINDINGS = [("a", "new", "New agent"), ("p", "pair", "Pair phone"), ("s", "settings", "Settings"), ("g", "jump", "Go to pane"), ("q", "quit", "Quit")]
+    BINDINGS = [("a", "new", "New agent"), ("n", "rename", "Rename"), ("x", "stop", "Stop agent"), ("p", "pair", "Pair phone"),
+                ("s", "settings", "Settings"), ("g", "jump", "Go to pane"), ("q", "quit", "Quit")]
     CSS = """
     #logo { width: 100%; height: auto; content-align: center middle; color: $accent; text-style: bold; }
     #top { height: 10; }
@@ -389,6 +409,42 @@ class Plexonator(App):
             self.call_from_thread(self.notify, message, severity="information" if ok else "error")
         threading.Thread(target=run, daemon=True).start()
 
+    def selected(self):
+        """The agent row under the cursor, if the list is in front and that row is a session of its own."""
+        row = self.main.query_one("#agents", DataTable).cursor_row
+        r = self.rows[row] if self.screen is self.main and row < len(self.rows) else None
+        if r and r.get("sub"):
+            self.notify("That is a subagent: it belongs to the session above it.", severity="warning")
+            return None
+        return r
+
+    def action_rename(self):
+        r = self.selected()
+        if not r:
+            return
+
+        def done(name):
+            if name is not None and not rename(r, " ".join(name.split())[:60]):
+                self.notify("This agent has no session to keep a name in.", severity="warning")
+        self.push_screen(Reply(f"{r['name']} · {os.path.basename(r['cwd'])}", "RENAME", r["title"] if r.get("named") else "",
+                               "enter save · empty enter names it automatically · esc cancel"), done)
+
+    def action_stop(self):
+        r = self.selected()
+        if not r:
+            return
+        if not self.cfg["replies"]:
+            return self.notify("Stopping agents needs Replies on: press s.", severity="warning")
+        pane = " and close its tmux pane" if r["where"].startswith("tmux") else ""
+
+        def done(yes):
+            if yes:  # a stubborn process takes up to ten seconds: not on the UI thread
+                threading.Thread(target=lambda: self.call_from_thread(
+                    self.notify, "Stopped." if stop(r) else "It did not stop.", severity="information"), daemon=True).start()
+        self.push_screen(Confirm(f"Stop {r['title'] or r['name']}?",
+                                 f"This ends {r['name']} in {r['cwd'].replace(str(HOME), '~', 1)}{pane}. "
+                                 "The conversation stays on disk, so it can be resumed later."), done)
+
     def action_jump(self):
         row = self.main.query_one("#agents", DataTable).cursor_row
         self.jump_to(self.rows[row] if row < len(self.rows) else None)
@@ -519,4 +575,4 @@ class Plexonator(App):
         clashing = sum(any(s for s, _ in r["clash"]) for r in rows)
         table.border_title = (f"AGENTS  {count['needs']} need you · " if count["needs"] else "AGENTS  ") + \
             f"{count['working']} working / {len(rows) - subs}" + (f" · {subs} subagents" if subs else "") + (f" · ⚠ {clashing} editing the same files" if clashing else "")
-        table.border_subtitle = "enter details · g go to pane · a new agent" + (" · phone on" if self.phone is not None else "")
+        table.border_subtitle = "enter details · g go to pane · a new · n rename · x stop" + (" · phone on" if self.phone is not None else "")

@@ -22,10 +22,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 from . import config
-from .agents import Watcher, press
+from .agents import Watcher, autoname, press, rename
 from .config import DEFAULTS, HOME, load_json
 from .fmt import ctx_pct
-from .mux import KEYS, _json, send, spawn
+from .mux import KEYS, _json, send, spawn, stop
 from .page import ASSETS
 
 LEVELS = ("view", "reply", "launch")  # each level includes the ones before it
@@ -110,7 +110,7 @@ def public(r):
     """One agent row as the page sees it."""
     hook = (r.get("hook") or {}) if r["state"] == "needs" else {}
     pct, tok = ctx_pct(r), r.get("tok")
-    return {"id": str(r["id"]), "name": r["name"], "sub": r.get("sub"), "state": r["state"], "title": r["title"],
+    return {"id": str(r["id"]), "name": r["name"], "sub": r.get("sub"), "state": r["state"], "title": r["title"], "named": r.get("named", False),
             "project": os.path.basename(r["cwd"]) or r["cwd"], "folder": r["cwd"].replace(str(HOME), "~", 1),
             "where": r["where"], "model": r.get("model"), "ctx": None if pct is None else round(pct),
             "tokens": sum(tok) if tok else None, "active": r["act"], "started": r["started"],
@@ -219,6 +219,17 @@ class Remote:
             self.watch.start()
         threading.Thread(target=self.loop, daemon=True).start()
         threading.Thread(target=self.secure, daemon=True).start()
+        threading.Thread(target=self.namer, daemon=True).start()
+
+    def namer(self):
+        """Keep the Claude sessions' automatic names current: one Haiku question at a time, only after new requests."""
+        while self.running and not self.watch.demo:
+            for r in list(self.rows):
+                try:
+                    autoname(r)
+                except Exception:
+                    pass  # a name is a nicety: never let it stop the loop
+            time.sleep(30)
 
     def secure(self):
         """Keep asking Tailscale for https: it may be allowed later, without a restart."""
@@ -309,6 +320,24 @@ class Remote:
             chat = [{**m, "text": m["text"][:6000]} for m in d.get("chat", [])]
             return 200, {**public(r), "branch": d.get("branch"), "screen": screen, "chat": chat,
                          **{k: str(d.get(k) or "")[:limit] for k, limit in (("prompt", 2000), ("tool", 400), ("reply", 4000))}}
+        if method == "POST" and len(parts) == 3 and parts[2] == "stop":
+            if not allowed("launch"):
+                return refuse[0], {"error": refuse[1]["error"].replace("=reply", "=launch")}
+            if r.get("sub"):
+                return 400, {"error": "A subagent ends with its session."}
+            ok = stop(r)
+            self.audit(who, "stop", f"{r['name']} {r['pid']} {r['where']}", ok)
+            return (200, {"ok": True}) if ok else (502, {"error": "It did not stop. Try again."})
+        if method == "POST" and len(parts) == 3 and parts[2] == "name":
+            if not allowed("reply"):
+                return refuse
+            if r.get("sub"):
+                return 400, {"error": "A subagent cannot be renamed."}
+            name = " ".join(clean(body.get("name") or "").split())[:60]
+            if not rename(r, name):
+                return 409, {"error": "This agent has no session to keep a name in."}
+            self.audit(who, "rename", f"{r['name']} {r['pid']} {name!r}", True)
+            return 200, {"ok": True}
         if method == "POST" and len(parts) == 3 and parts[2] in ("key", "reply"):
             if not allowed("reply"):
                 return refuse

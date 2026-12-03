@@ -2,6 +2,8 @@
 import json
 import os
 import re
+import shutil
+import subprocess
 import threading
 import time
 from datetime import datetime
@@ -150,7 +152,7 @@ def find_agents(names, procs, mux, tokens):
     found = {}
     for p in psutil.process_iter(["pid", "ppid", "name", "cmdline", "create_time"]):
         hit = agent_name(p.info["name"] or "", p.info["cmdline"] or [], names)
-        if hit:
+        if hit and "--no-session-persistence" not in (p.info["cmdline"] or []):  # a one-shot, such as our own namer
             rec = load_json(CLAUDE_SESSIONS / f"{p.info['pid']}.json", None) if hit == "claude" else None
             if rec and rec.get("startedAt", 0) / 1000 < (p.info["create_time"] or 0) - 5:
                 rec = None  # left by an earlier process with the same pid
@@ -158,7 +160,7 @@ def find_agents(names, procs, mux, tokens):
     # with Claude's records, a Claude process without one is its daemon or a spare, never an agent;
     # a background job runs in a process under other Claude processes, so the record decides, not the parent
     records = any(rec for _, _, rec in found.values())
-    rows, now = [], time.time()
+    rows, now, labels = [], time.time(), load_json(names_file(), {})
     for pid, (name, p, rec) in found.items():
         if name == "claude" and records:
             if not rec:
@@ -182,10 +184,12 @@ def find_agents(names, procs, mux, tokens):
         except OSError:
             act = None
         hook = load_json(config.STATE / f"{log.stem}.json", None) if log and name == "claude" else None
+        label = labels.get(log.stem, {}) if log else {}
         rows.append({"id": pid, "name": name, "pid": pid, "cpu": cpu, "mem": mem, "cwd": cwd, "started": started,
                      "act": act, "state": agent_state(cpu, act, hook, now, BUSY.get((rec or {}).get("status"))),
                      "where": pane.get("where", "") or ("background job" if (rec or {}).get("kind") == "bg" else ""),
-                     "title": pane.get("title") or st.get("title") or (rec or {}).get("name", ""), "target": pane.get("target"),
+                     "title": label.get("manual") or label.get("auto") or pane.get("title") or st.get("title")
+                     or (rec or {}).get("name", ""), "named": bool(label.get("manual")), "target": pane.get("target"),
                      "log": log, "hook": hook, "model": st.get("model"), "ctx": st.get("ctx"),
                      "win": context_window(st), "repo": checkout(cwd), "edits": st.get("edits"),
                      # shortcut: a subagent's tokens show on its own row and are not added to its parent's
@@ -194,6 +198,61 @@ def find_agents(names, procs, mux, tokens):
         del procs[pid]
     rows.sort(key=lambda r: (ORDER[r["state"]], -(r["act"] or 0)))
     return [row for r in rows for row in (r, *subagents(r, tokens, now))]  # each subagent right under its session
+
+
+# ── names: set by the person, else what Haiku makes of their latest requests ──
+def names_file():
+    return config.CACHE.parent / "names.json"
+
+
+def rename(r, name):
+    """Name an agent's session by hand; an empty name goes back to the automatic one. False without a session log."""
+    if not r.get("log"):
+        return False
+    names = load_json(names_file(), {})
+    entry = {k: v for k, v in names.get(r["log"].stem, {}).items() if k != "manual"}
+    names[r["log"].stem] = {**entry, **({"manual": name} if name else {})}
+    save_json(names_file(), names)
+    return True
+
+
+def autoname(r, ask=None, every=600):
+    """Give a Claude session a short name for what it works on now. Asks again only after the person wrote
+    something new, at most every `every` seconds. ask(text) -> name; Haiku by default."""
+    if r.get("sub") or r["name"] != "claude" or not r.get("log"):
+        return
+    key, now = r["log"].stem, time.time()
+    entry = load_json(names_file(), {}).get(key, {})
+    if entry.get("manual") or (entry.get("auto") and now - entry.get("at", 0) < every):
+        return
+    chat = read_chat(r["log"], r["name"], keep=400)  # a long run of tool steps can follow the last request
+    asks = [m["text"][:400] for m in chat if m["role"] == "you"][-6:]
+    if not asks or asks[-1] == entry.get("last"):
+        return
+    reply = next((m["text"][:400] for m in reversed(chat) if m["role"] == "agent"), "")
+    text = ("A person works with a coding agent. Their requests, oldest first:\n" + "\n".join("- " + a for a in asks) +
+            (f"\nThe agent's latest reply begins: {reply}" if reply else "") +
+            "\n\nName what the agent works on now, in 2 to 5 words, so the person tells it apart from their other agents. "
+            "Weigh the latest request most. Reply with the name only: no quotes, no full stop.")
+    name = " ".join((ask or haiku)(text).split()).strip("\"'.")[:48]
+    if name:
+        names = load_json(names_file(), {})  # read again: a rename may have come in meanwhile
+        if not names.get(key, {}).get("manual"):
+            names[key] = {**names.get(key, {}), "auto": name, "at": now, "last": asks[-1]}
+            save_json(names_file(), names)
+
+
+def haiku(text):
+    exe = shutil.which("claude")
+    if not exe:
+        return ""
+    try:  # no tools, hooks, MCP or saved session: a one-shot that only reads the text
+        r = subprocess.run([exe, "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--strict-mcp-config",
+                            "--setting-sources", ""], input=text, capture_output=True, text=True, timeout=60,
+                           cwd=str(config.CACHE.parent) if config.CACHE.parent.is_dir() else None)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ""
 
 
 # ── agent detail ────────────────────────────────────────────────────────────

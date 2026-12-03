@@ -209,6 +209,30 @@ def send(target, text="", key=None):
     return ok
 
 
+def stop(r):
+    """End an agent: close its tmux pane (and so its window, when it was the last pane), then make sure its
+    process is gone. Its conversation stays on disk. True once it no longer runs."""
+    try:
+        p = psutil.Process(r["pid"])
+        if abs(p.create_time() - r["started"]) > 1:
+            return True  # that pid is another process now: the agent already ended
+    except psutil.Error:
+        return True
+    if (r.get("target") or [None])[0] == "tmux":
+        _ok("tmux", "kill-pane", "-t", r["target"][1])  # the pane's processes get SIGHUP
+    for signal in (p.terminate, p.kill):  # elsewhere (cmux, a terminal, a background job) the process alone
+        try:
+            if p.is_running():
+                signal()
+                p.wait(5)
+            return True
+        except psutil.TimeoutExpired:
+            continue
+        except psutil.Error:
+            return True
+    return False
+
+
 def spawn(folder, agent, prompt="", pane="current"):
     """Start `agent` in `folder`: a new tab in cmux (in `pane`, the one the person looks at, so it is not
     split smaller each time), else a new tmux window. Returns (started, what to tell the person)."""
