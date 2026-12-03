@@ -13,6 +13,8 @@ import psutil
 
 from .config import HOME
 
+IN_CMUX = bool(os.environ.get("CMUX_TUI_SOCKET"))  # before mux_map fills it in for a service started outside cmux
+
 
 def _run(*cmd):
     try:
@@ -217,7 +219,11 @@ def spawn(folder, agent, prompt="", pane="current"):
         return False, f"{folder} is not a folder."
     name = re.sub(r"[^A-Za-z0-9]+", "-", os.path.basename(folder.rstrip("/")) or "home")[:20].strip("-") + "-" + secrets.token_hex(2)
     cmux = HOME / ".cmux" / "bin" / "cmux"
-    if cmux.exists() and os.environ.get("CMUX_TUI_SOCKET"):
+    rows = [r.split("\t") for r in _run("tmux", "list-sessions", "-F",
+            "#{session_attached}\t#{session_activity}\t#{session_name}").splitlines()] if shutil.which("tmux") else []
+    rows = [r for r in rows if len(r) == 3 and r[1].isdigit()]
+    # started outside both (the phone service): a tmux someone has open beats a cmux that may run with no window
+    if cmux.exists() and os.environ.get("CMUX_TUI_SOCKET") and (IN_CMUX or not any(r[0] != "0" for r in rows)):
         try:
             r = subprocess.run([str(cmux), "--json", "agent", "start", name, "--pane", pane, "--cwd", folder, "--no-focus",
                                 "--cmd", shlex.quote(exe), "--timeout", "60s"], capture_output=True, text=True, timeout=75)
@@ -240,9 +246,6 @@ def spawn(folder, agent, prompt="", pane="current"):
             return False, "In tmux a prompt cannot start with a dash."
         window = ("-d", "-c", folder, "-n", name, "--", exe, *([prompt] if prompt else []))
         # the phone service runs outside tmux, so tmux would guess the session: put it where the person looks
-        rows = [r.split("\t") for r in _run("tmux", "list-sessions", "-F",
-                "#{session_attached}\t#{session_activity}\t#{session_name}").splitlines()]
-        rows = [r for r in rows if len(r) == 3 and r[1].isdigit()]
         target = ("-t", f"={max(rows, key=lambda r: (r[0] != '0', int(r[1])))[2]}:") if rows else ()
         if _ok("tmux", "new-window", *target, *window) or _ok("tmux", "new-session", "-s", "plexonator", *window):
             return True, f"Started {agent} in tmux window {name}."
