@@ -239,7 +239,12 @@ def spawn(folder, agent, prompt="", pane="current"):
         if prompt.startswith("-"):  # passed as an argument: a dash would make it an option of the agent
             return False, "In tmux a prompt cannot start with a dash."
         window = ("-d", "-c", folder, "-n", name, "--", exe, *([prompt] if prompt else []))
-        if _ok("tmux", "new-window", *window) or _ok("tmux", "new-session", "-s", "plexonator", *window):
+        # the phone service runs outside tmux, so tmux would guess the session: put it where the person looks
+        rows = [r.split("\t") for r in _run("tmux", "list-sessions", "-F",
+                "#{session_attached}\t#{session_activity}\t#{session_name}").splitlines()]
+        rows = [r for r in rows if len(r) == 3 and r[1].isdigit()]
+        target = ("-t", f"={max(rows, key=lambda r: (r[0] != '0', int(r[1])))[2]}:") if rows else ()
+        if _ok("tmux", "new-window", *target, *window) or _ok("tmux", "new-session", "-s", "plexonator", *window):
             return True, f"Started {agent} in tmux window {name}."
         return False, "tmux could not start it."
     return False, "Starting agents needs cmux or tmux."
