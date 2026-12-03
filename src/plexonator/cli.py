@@ -1,10 +1,16 @@
 """Command line entry. Heavy imports happen per branch so `--hook` stays instant."""
+import os
 import sys
 
 REPO = "EmilSuuronen/plexonator"
 
 
 def main():
+    if getattr(sys, "frozen", False):
+        # the bundle points LD_LIBRARY_PATH at its own libraries; tmux and the agents we start must load the
+        # system's, or they fail (tmux: libtinfo version not found). This process loaded its own already.
+        old = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+        os.environ.pop("LD_LIBRARY_PATH", None) if old is None else os.environ.__setitem__("LD_LIBRARY_PATH", old)
     args = sys.argv[1:]
     if "--hook" in args:
         from .hooks import hook
