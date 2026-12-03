@@ -31,13 +31,16 @@
   .bar nav { display: flex; gap: 2ch; overflow-x: auto; scrollbar-width: none; }
   .bar nav a { color: var(--dim); text-decoration: none; }
   .bar nav a:hover { color: var(--bright); }
-  .bar nav a[aria-current] { color: var(--accent); }
+  .bar nav a { padding: 0 .6ch; }
+  .bar nav a[aria-current] { color: var(--bright); background: var(--line); }
   .bar nav a[aria-current]::after { content: "*"; }
   .bar .gh { margin-left: auto; flex: none; }
+  .bar .clock { flex: none; color: var(--pane); background: var(--accent); padding: 0 1ch; }
 
   /* hero */
   .hero { padding: 4.5rem 0 3rem; }
-  h1 { font-size: clamp(1.9rem, 4.6vw, 3.1rem); line-height: 1.15; margin: 0 0 1.2rem; color: var(--bright); letter-spacing: -.01em; max-width: 26ch; text-wrap: balance; }
+  h1 { font-size: clamp(1.8rem, 4.2vw, 2.8rem); line-height: 1.2; margin: 0 0 1.1rem; color: var(--bright); letter-spacing: -.02em; max-width: 24ch; text-wrap: balance; }
+  .prompt { margin: 0 0 1.4rem; color: var(--dim); font-size: .95rem; }
   h1 span { color: var(--accent); }
   .tagline { font-size: 1.25rem; color: var(--green); margin: 0 0 1.8rem; text-wrap: balance; }
   .lede { font-size: 1.1rem; max-width: 62ch; margin: 0 0 2rem; text-wrap: pretty; }
@@ -50,8 +53,9 @@
 
   /* sections */
   section { padding: 3.5rem 0; }
-  h2 { font-size: 1.5rem; line-height: 1.25; margin: 0 0 .6rem; color: var(--bright); }
-  h2::before { content: "## "; color: var(--accent); }
+  h2 { display: flex; align-items: center; gap: 1.2ch; font-size: 1.3rem; line-height: 1.3; margin: 0 0 .9rem; color: var(--bright); font-weight: 600; }
+  h2 .n { flex: none; padding: 0 .9ch; background: var(--accent); color: var(--pane); font-size: .95rem; }
+  h2::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line), transparent); }
   .sub { max-width: 66ch; margin: 0 0 2rem; text-wrap: pretty; }
 
   /* panes: the 1px grid gaps are the split lines */
@@ -114,7 +118,7 @@
     .phones { grid-template-columns: repeat(3, 72%); overflow-x: auto; scroll-snap-type: x mandatory; padding: .6rem .6rem 1rem; }
     .phones figure { scroll-snap-align: center; }
     .split { grid-template-columns: minmax(0, 1fr); }
-    .bar { gap: 1.2ch; } .bar nav { gap: 1.2ch; } .brand { display: none; }
+    .bar { gap: 1.2ch; } .bar .clock { display: none; } .bar nav { gap: 1.2ch; } .brand { display: none; }
   }
 </style>
 </head>
@@ -124,9 +128,12 @@
 <div class="wrap">
 
   <div class="hero" id="home">
+    <p class="prompt" aria-hidden="true"><span class="g">~/agents</span> <span class="a">❯</span> <span class="w">plexonator</span><span class="cur"></span></p>
     <h1><span>Plexonator.</span> Monitor your agents, and see what they do.</h1>
     <p class="tagline">Slap this on your multiplexer of choice.</p>
-    <p class="lede">You are probably here because you are sloperating with 100 agents open in different panes. What a time to be alive. Plexonator shows you which ones need you, what each one is doing, and how many tokens and how much of your machine each one is eating. Supports Claude Code, Codex and Gemini, on tmux, zellij, WezTerm, kitty and cmux. Easy to attach to your startup scripts. Your coworkers walking past you will want it too.</p>
+    <p class="lede">You are probably here because you are sloperating with 100 agents open in different panes. What a time to be alive.<br>
+Plexonator allows you to manage, control and monitor your agents. Connect to it from any device and keep burning those tokens.<br>
+Supports Claude Code, Codex and Gemini, on tmux, zellij, WezTerm, kitty and cmux.</p>
     <div class="cmd"><span class="g">$</span><code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/EmilSuuronen/plexonator/main/install.sh | sh</code><button type="button" class="copy" data-copy="install-cmd">copy</button></div>
     <p class="note">Linux and WSL. Nothing else to install. Then run <span class="w">plexonator</span>.</p>
   </div>
@@ -164,7 +171,7 @@
   </figure>
 
   <section id="install">
-    <h2>Install</h2>
+    <h2><span class="n">1</span>Install</h2>
     <p class="sub">One command, no setup. Works on Linux and WSL.</p>
     <ol class="steps">
       <li><span>Install it. This downloads a self-contained build; you do not need Python or anything else.</span>
@@ -181,8 +188,8 @@
   </section>
 
   <section id="what">
-    <h2>What it shows</h2>
-    <p class="sub">It only reads, unless you turn on replies: process information, the session logs your agents already write, and the screen of a pane you open. Nothing is sent anywhere; the phone page stays inside your own Tailscale network.</p>
+    <h2><span class="n">2</span>What it shows</h2>
+    <p class="sub">It reads what is already there: process information, the session logs your agents already write, and the screen of a pane you open. It types into an agent only when you tell it to. The one thing it sends out: your latest requests to Claude Haiku, through your own Claude login, to name each session. The phone page stays inside your own Tailscale network.</p>
     <div class="win features">
       <div class="pane"><header><b>0</b> needs you</header><div class="text">
         <h3>Who is waiting for you</h3>
@@ -208,11 +215,23 @@
         <h3>Change it from inside</h3>
         <p>Press <span class="w">s</span>. Arrow keys move and change; themes preview live. Saved to one small config file.</p>
       </div></div>
+      <div class="pane"><header><b>6</b> names</header><div class="text">
+        <h3>Names that say what each one does</h3>
+        <p>Every Claude Code session gets a short name for what it works on now, renewed as you ask new things. Give one your own name with <span class="w">n</span>, and it keeps it.</p>
+      </div></div>
+      <div class="pane"><header><b>7</b> start</header><div class="text">
+        <h3>Start new agents</h3>
+        <p>Press <span class="w">a</span>, pick the agent and the folder, and type a first prompt. It opens in a new tmux window or cmux tab, right next to your others.</p>
+      </div></div>
+      <div class="pane"><header><b>8</b> stop</header><div class="text">
+        <h3>Stop one when it is done</h3>
+        <p>Press <span class="w">x</span> and confirm. The agent ends and its tmux pane closes. Its conversation stays on disk, so you can resume it later.</p>
+      </div></div>
     </div>
   </section>
 
   <section id="detail">
-    <h2>Press enter on an agent</h2>
+    <h2><span class="n">3</span>Press enter on an agent</h2>
     <p class="sub">See what it was last asked, what it last ran, what it last said, and why it is waiting, without leaving your pane.</p>
     <div class="win"><div class="pane active">
       <header><b>0</b> plexonator · agent detail</header>
@@ -222,8 +241,8 @@
   </section>
 
   <section id="phone">
-    <h2>Your agents on any device</h2>
-    <p class="sub">Away from the desk? Your phone, tablet or another laptop gets a chat with every agent on your computer. Read what it did, tell it what to do next, approve what it asks, and start new agents in any folder. It travels over <a href="https://tailscale.com">Tailscale</a>, a private network between your own devices, never the open internet.</p>
+    <h2><span class="n">4</span>Your agents on any device</h2>
+    <p class="sub">Away from the desk? Your phone, tablet or another laptop gets a chat with every agent on your computer. Read what it did, tell it what to do next, approve what it asks, rename or stop it, and start new agents in any folder. It travels over <a href="https://tailscale.com">Tailscale</a>, a private network between your own devices, never the open internet.</p>
     <div class="phones">
       <figure><img src="shots/phone-list.png" width="720" height="1440" loading="lazy"
         alt="The phone page: a list of nine agents with status dots. One is marked as needing you, with its question, and a New agent button floats at the bottom.">
@@ -248,7 +267,7 @@
         <h3>Kept safe</h3>
         <ul>
           <li>Only devices you pair get in, one QR code each.</li>
-          <li>Choose per device: watch, reply, or start agents.</li>
+          <li>Choose per device: watch, reply, or start and stop agents.</li>
           <li>It listens on your Tailscale address only, not your Wi-Fi.</li>
           <li>Every reply is written to a log on your computer.</li>
         </ul>
@@ -257,7 +276,7 @@
   </section>
 
   <section id="themes">
-    <h2>Themes</h2>
+    <h2><span class="n">5</span>Themes</h2>
     <p class="sub">Pick one in the settings screen. Your choice is remembered.</p>
     <div class="picker" id="theme-buttons">
       <button type="button" data-shot="hero" aria-pressed="true">tokyo-night</button>
@@ -274,7 +293,7 @@
   </section>
 
   <section id="layouts">
-    <h2>Fits the pane you give it</h2>
+    <h2><span class="n">6</span>Fits the pane you give it</h2>
     <p class="sub">Give it a whole window, or a narrow strip beside your agents. Under 124 columns the panels stack.</p>
     <div class="win mini">
       <div class="pane m1" aria-hidden="true"><header><b>0</b> claude · orbital-api</header><pre class="term"><span class="g">●</span> Edit src/routes/billing.ts
@@ -325,6 +344,7 @@
     <a href="#layouts">6:layouts</a>
   </nav>
   <a class="gh" href="https://github.com/EmilSuuronen/plexonator">github ↗</a>
+  <span class="clock" id="clock" aria-hidden="true"></span>
 </div>
 
 <script>
@@ -340,6 +360,10 @@
     b.textContent = "copied";
     setTimeout(() => (b.textContent = "copy"), 1500);
   }));
+
+  const clock = document.getElementById("clock");
+  const tickClock = () => { clock.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }); };
+  tickClock(); setInterval(tickClock, 15000);
 
   // mark the section in view, like tmux's current-window flag
   const links = [...document.querySelectorAll(".bar nav a")];
